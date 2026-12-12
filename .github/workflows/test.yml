@@ -24,8 +24,68 @@ jobs:
       - name: Generate Prisma client
         run: bun run db:generate
 
+      - name: Generate server Prisma client
+        run: bun run db:generate:server
+
+      - name: Typecheck server
+        run: bun run typecheck:server
+
       - name: Run frontend tests
         run: bun run test:frontend
 
       - name: Run backend tests
         run: bun run test:backend
+
+      - name: Run server tests
+        run: bun run test:server
+
+  # The image is otherwise only built when a release tag publishes it
+  # (docker-publish.yml). Build it here and check what a broken image used to
+  # get wrong quietly: native addons that do not load, runtime packages missing
+  # from the production install, the tag DB, and MariaDB's shutdown.
+  docker:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: konomi:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Check image contents
+        run: |
+          docker run --rm --entrypoint sh konomi:ci -c '
+            cd /app &&
+            bun -e "require(\"/app/prebuilds/linux-x64/konomi-image.node\"); require(\"/app/prebuilds/linux-x64/webp-alpha.node\")" &&
+            bun -e "import(\"novelai-sdk-unofficial\").catch(() => process.exit(1))" &&
+            test -f /app/resources/prompts.db
+          '
+
+      - name: Start, wait for healthy, stop
+        run: |
+          mkdir -p ci-images/sample
+          docker run -d --name konomi-ci \
+            -e PUID="$(id -u)" -e PGID="$(id -g)" \
+            -v "$PWD/ci-images:/images" konomi:ci
+          for i in $(seq 1 60); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' konomi-ci)" = healthy ] && break
+            sleep 2
+          done
+          docker logs konomi-ci > konomi-ci.log 2>&1
+          cat konomi-ci.log
+          [ "$(docker inspect -f '{{.State.Health.Status}}' konomi-ci)" = healthy ]
+          if grep -q "Native addon unavailable" konomi-ci.log; then
+            echo "::error::a native addon did not load"
+            exit 1
+          fi
+          docker stop konomi-ci
+          docker logs konomi-ci > konomi-ci.log 2>&1
+          grep -q "MariaDB stopped." konomi-ci.log
