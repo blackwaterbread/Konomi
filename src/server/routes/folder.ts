@@ -5,6 +5,16 @@ import type { Services } from "../services";
 import type { FolderDuplicateGroupResolution } from "@core/lib/duplicate-detect";
 import { listAvailableDirectories, isUnderDataRoot } from "../lib/data-root";
 
+async function isConfirmedGone(p: string): Promise<boolean> {
+  try {
+    await fs.stat(p);
+    return false;
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR";
+  }
+}
+
 export function registerFolderRoutes(app: FastifyInstance, services: Services) {
   const { folderService, duplicateService, maintenanceService, sender } =
     services;
@@ -30,15 +40,34 @@ export function registerFolderRoutes(app: FastifyInstance, services: Services) {
     },
   );
 
-  app.delete<{ Params: { id: string } }>("/api/folders/:id", async (req) => {
-    const id = Number(req.params.id);
-    // folderService.delete handles ImageSimilarityCache + ImageSearchStat
-    // cleanup internally so no per-call-site bookkeeping is needed.
-    await folderService.delete(id, (done, total) =>
-      sender.send("image:searchStatsProgress", { done, total }),
-    );
-    return null;
-  });
+  app.delete<{ Params: { id: string } }>(
+    "/api/folders/:id",
+    async (req, reply) => {
+      const id = Number(req.params.id);
+      // Folders follow the directories under DATA_ROOT. One whose directory is
+      // still there would be registered again by the next reconcile
+      // (data-root-watcher) as a new folder, without the favorites and
+      // categories deleted here — so only a folder whose directory is
+      // confirmed gone (ENOENT) can be removed. Any other stat failure (a
+      // dropped NAS mount answering EIO) leaves the directory listed, so it
+      // is refused too.
+      const folder = (await folderService.list()).find((f) => f.id === id);
+      if (folder && !(await isConfirmedGone(folder.path))) {
+        return reply.code(409).send({
+          error:
+            "The folder's directory is still under the data root; remove its volume mount first",
+        });
+      }
+      // folderService.delete handles ImageSimilarityCache + ImageSearchStat
+      // cleanup internally so no per-call-site bookkeeping is needed.
+      await folderService.delete(id, (done, total) =>
+        sender.send("image:searchStatsProgress", { done, total }),
+      );
+      // Other open sessions reload their folder list on this event.
+      sender.send("folder:listChanged", { added: 0, removed: 1 });
+      return null;
+    },
+  );
 
   app.patch<{ Params: { id: string }; Body: { name: string } }>(
     "/api/folders/:id",

@@ -915,23 +915,22 @@ const SidebarFolderRow = memo(function SidebarFolderRow({
         <ContextMenuItem onSelect={() => setPropertiesOpen(true)}>
           {t("sidebar.folders.properties")}
         </ContextMenuItem>
-        {isElectron && (
-          <>
-            <ContextMenuSeparator />
-            <ContextMenuItem
-              className="text-destructive focus:text-destructive"
-              disabled={scanning}
-              onSelect={() =>
-                onDeleteRequest({
-                  id: folder.id,
-                  name: folder.name,
-                })
-              }
-            >
-              {t("sidebar.folders.delete")}
-            </ContextMenuItem>
-          </>
-        )}
+        {/* Also on the web server, where folders follow the volumes under
+            KONOMI_DATA_ROOT: it removes a folder whose volume is gone and
+            refuses (409) one whose directory is still mounted. */}
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          className="text-destructive focus:text-destructive"
+          disabled={scanning}
+          onSelect={() =>
+            onDeleteRequest({
+              id: folder.id,
+              name: folder.name,
+            })
+          }
+        >
+          {t("sidebar.folders.delete")}
+        </ContextMenuItem>
       </ContextMenuContent>
       <Dialog open={propertiesOpen} onOpenChange={setPropertiesOpen}>
         <DialogContent className="max-w-lg">

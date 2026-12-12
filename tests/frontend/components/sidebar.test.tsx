@@ -451,15 +451,16 @@ describe("Sidebar", () => {
     expect(disabledButtons.length).toBeGreaterThan(0);
   });
 
-  it("hides Open-in-Explorer and Delete folder items in browser mode", () => {
+  it("hides Open-in-Explorer but keeps Delete folder in browser mode", () => {
+    // The web server removes a folder whose volume is gone only on request.
     renderSidebar({ folderState: { folders: [createFolder(1, "Primary")] } });
 
     expect(
       screen.queryByRole("button", { name: "Open in Explorer" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Delete Folder" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: "Delete Folder" }),
+    ).toBeInTheDocument();
   });
 
   it("shows Open-in-Explorer and Delete folder items in electron mode", () => {

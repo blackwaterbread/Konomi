@@ -109,9 +109,11 @@ describe("bootstrap — autoRegisterFolders", () => {
   });
 });
 
-describe("bootstrap — reconcileRemovedFolders", () => {
-  it("removes DB folders that are no longer under DATA_ROOT", async () => {
-    const { services, spies } = createMockServices([
+describe("bootstrap — folders whose directory is gone", () => {
+  // /images always exists in the container, so a volume whose host source is
+  // briefly unavailable looks exactly like a removed one.
+  it("keeps a folder whose directory is no longer detected", async () => {
+    const { services, spies, getRows } = createMockServices([
       { id: 1, name: "photos", path: "/images/photos" },
       { id: 2, name: "gone", path: "/images/gone" },
     ]);
@@ -123,30 +125,15 @@ describe("bootstrap — reconcileRemovedFolders", () => {
     const bootstrap = await loadBootstrap();
     await bootstrap(services);
 
-    expect(spies.folderService.delete).toHaveBeenCalledTimes(1);
-    expect(spies.folderService.delete).toHaveBeenCalledWith(2);
+    expect(spies.folderService.delete).not.toHaveBeenCalled();
+    expect(getRows().map((r) => r.id)).toEqual([1, 2]);
   });
 
-  it("skips reconciliation entirely when DATA_ROOT itself is missing", async () => {
+  it("keeps every folder when DATA_ROOT lists nothing", async () => {
     const { services, spies } = createMockServices([
       { id: 1, name: "photos", path: "/images/photos" },
+      { id: 2, name: "art", path: "/images/art" },
     ]);
-    dataRootExistsMock.mockResolvedValue(false);
-    listAvailableDirectoriesMock.mockResolvedValue([]);
-
-    const bootstrap = await loadBootstrap();
-    await bootstrap(services);
-
-    expect(spies.folderService.delete).not.toHaveBeenCalled();
-    // autoRegister still runs but has nothing to register
-    expect(spies.folderService.create).not.toHaveBeenCalled();
-  });
-
-  it("does not delete folders that are outside DATA_ROOT (defensive)", async () => {
-    const { services, spies } = createMockServices([
-      { id: 1, name: "external", path: "/mnt/other/external" },
-    ]);
-    isUnderDataRootMock.mockImplementation((p) => p.startsWith("/images/"));
     listAvailableDirectoriesMock.mockResolvedValue([]);
     dataRootExistsMock.mockResolvedValue(true);
 
@@ -154,6 +141,7 @@ describe("bootstrap — reconcileRemovedFolders", () => {
     await bootstrap(services);
 
     expect(spies.folderService.delete).not.toHaveBeenCalled();
+    expect(spies.folderService.create).not.toHaveBeenCalled();
   });
 });
 

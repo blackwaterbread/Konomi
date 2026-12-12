@@ -14,13 +14,26 @@ async function parseBody<T>(res: Response): Promise<T> {
   return (text ? JSON.parse(text) : null) as T;
 }
 
+// Carries the server's `{ error }` text, which is what the UI's error toasts
+// show (e.g. why a folder delete or a path was refused).
+async function apiError(url: string, res: Response): Promise<Error> {
+  let detail = "";
+  try {
+    const body = (await res.json()) as { error?: unknown } | null;
+    if (typeof body?.error === "string") detail = ` ${body.error}`;
+  } catch {
+    /* no JSON body */
+  }
+  return new Error(`API ${url}: ${res.status}${detail}`);
+}
+
 async function rpc<T = unknown>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(`${BASE_URL}${url}`, {
     method: body !== undefined ? "POST" : "GET",
     headers: body !== undefined ? { "Content-Type": "application/json" } : {},
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw new Error(`API ${url}: ${res.status}`);
+  if (!res.ok) throw await apiError(url, res);
   return parseBody(res);
 }
 
@@ -30,13 +43,13 @@ async function rpcPatch<T = unknown>(url: string, body: unknown): Promise<T> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`API ${url}: ${res.status}`);
+  if (!res.ok) throw await apiError(url, res);
   return parseBody(res);
 }
 
 async function rpcDelete<T = unknown>(url: string): Promise<T> {
   const res = await fetch(`${BASE_URL}${url}`, { method: "DELETE" });
-  if (!res.ok) throw new Error(`API ${url}: ${res.status}`);
+  if (!res.ok) throw await apiError(url, res);
   return parseBody(res);
 }
 

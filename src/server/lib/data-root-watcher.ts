@@ -4,7 +4,6 @@ import { createLogger } from "@core/lib/logger";
 import {
   DATA_ROOT,
   dataRootExists,
-  isUnderDataRoot,
   listAvailableDirectories,
 } from "./data-root";
 import type { Services } from "../services";
@@ -36,7 +35,7 @@ export interface DataRootWatcher {
 }
 
 /**
- * Watches DATA_ROOT for newly mounted / removed volume directories at runtime,
+ * Watches DATA_ROOT for newly mounted volume directories at runtime,
  * so users adding a docker volume don't have to restart the container.
  *
  * fs.watch is unreliable on NFS/SMB, so a 60s polling fallback runs alongside.
@@ -57,21 +56,17 @@ export function createDataRootWatcher(services: Services): DataRootWatcher {
     }
     reconcileInFlight = true;
     try {
-      // DATA_ROOT itself disappearing means a misconfiguration — never wipe
-      // the user's library based on that. Skip until it returns.
       if (!(await dataRootExists())) return;
 
+      // Registration only. A directory that disappears does not unregister its
+      // folder: see the note above `autoRegisterFolders` in services.ts.
       const detected = await listAvailableDirectories();
-      const detectedPaths = new Set(
-        detected.map((d) => normalizeFsPath(d.path)),
-      );
       const existing = await services.folderService.list();
       const existingPaths = new Set(
         existing.map((f) => normalizeFsPath(f.path)),
       );
 
       const newlyRegistered: number[] = [];
-      let removed = 0;
 
       for (const dir of detected) {
         if (existingPaths.has(normalizeFsPath(dir.path))) continue;
@@ -90,38 +85,10 @@ export function createDataRootWatcher(services: Services): DataRootWatcher {
         }
       }
 
-      // Auto-removal cascades through Image rows; running it concurrently
-      // with scanService.scanAll/scanOne would race the scan's folder
-      // iteration. Skip removal while a scan is active and let the next
-      // reconcile (debounced fs.watch event or 60s poll) handle it.
-      const removalDeferred = services.scanState.active;
-      if (removalDeferred) {
-        log.debug(
-          "Deferring folder auto-removal — scan in progress; will retry on next reconcile",
-        );
-      } else {
-        for (const folder of existing) {
-          if (!isUnderDataRoot(folder.path)) continue;
-          if (detectedPaths.has(normalizeFsPath(folder.path))) continue;
-          try {
-            await services.folderService.delete(folder.id);
-            removed++;
-            log.info(
-              `Auto-removed missing folder: ${folder.name} (${folder.path})`,
-            );
-          } catch (err) {
-            log.errorWithStack(
-              `Failed to auto-remove folder ${folder.path}`,
-              err as Error,
-            );
-          }
-        }
-      }
-
-      if (newlyRegistered.length > 0 || removed > 0) {
+      if (newlyRegistered.length > 0) {
         services.sender.send("folder:listChanged", {
           added: newlyRegistered.length,
-          removed,
+          removed: 0,
         });
       }
 

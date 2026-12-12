@@ -917,6 +917,9 @@ const en = {
       folders: "Folders",
       categories: "Categories",
     },
+    errors: {
+      folderDeleteFailed: "Failed to delete folder: {{message}}",
+    },
     categories: {
       favorites: "Favorites",
       randomPick: "Random Pick",

@@ -910,6 +910,9 @@ const ko = {
       folders: "폴더",
       categories: "카테고리",
     },
+    errors: {
+      folderDeleteFailed: "폴더 삭제 실패: {{message}}",
+    },
     categories: {
       favorites: "즐겨찾기",
       randomPick: "랜덤 픽",

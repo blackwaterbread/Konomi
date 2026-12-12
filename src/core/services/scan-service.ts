@@ -104,6 +104,14 @@ export type ScanServiceDeps = {
   ignoredDuplicates?: IgnoredDuplicateChecker;
   /** Similarity cache cleanup */
   similarityCache?: SimilarityCacheAdapter;
+  /**
+   * Keep a folder's rows when a whole-folder walk finds its root present but
+   * empty. On the server a folder root is a Docker volume mount, and a mount
+   * whose host source is gone shows up as an empty directory: pruning would
+   * delete every row and the favorites / categories attached to them. The
+   * desktop app leaves this off — an emptied folder there is a real deletion.
+   */
+  keepRowsWhenRootEmpty?: boolean;
 };
 
 export type ScanResult = {
@@ -700,6 +708,7 @@ export function createScanService(deps: ScanServiceDeps) {
     };
 
     let walkCompleted = false;
+    let emptyRootKept = false;
     let stepFailed = false;
     let stepError: unknown;
     try {
@@ -725,6 +734,23 @@ export function createScanService(deps: ScanServiceDeps) {
       // the folder — and neither has any work worth doing on a cancelled scan.
       walkCompleted = !signal?.cancelled;
 
+      // A whole-folder walk that found nothing under a root holding rows is
+      // read as a detached mount, not a deletion, when the caller asks for it
+      // (`keepRowsWhenRootEmpty`): no prune, and no file count of 0 stored as
+      // the next scan's denominator.
+      emptyRootKept =
+        walkCompleted &&
+        !partial &&
+        !missing &&
+        deps.keepRowsWhenRootEmpty === true &&
+        discoveredPathSet.size === 0 &&
+        existing.length > 0;
+      if (emptyRootKept) {
+        log.warn(
+          `scan root is empty, keeping its ${existing.length} rows: ${root}`,
+        );
+      }
+
       // Phase 3: prune stale DB rows.
       //
       // Absence from the walk is not proof the file is gone. A cancelled walk
@@ -734,7 +760,7 @@ export function createScanService(deps: ScanServiceDeps) {
       // row's own path justifies deleting it, the same rule `resolveScanTargets`
       // applies before pruning a whole subtree.
       const staleRows: (typeof existing)[number][] = [];
-      if (walkCompleted) {
+      if (walkCompleted && !emptyRootKept) {
         await withConcurrency(
           existing.filter(
             (row) => !discoveredPathSet.has(normalizePathKey(row.path)),
@@ -792,7 +818,7 @@ export function createScanService(deps: ScanServiceDeps) {
     // Phase 4: update folder scan fingerprint. A partial scan only saw one
     // subtree, so its file count would understate the folder — leave the
     // fingerprint alone.
-    if (!partial && walkCompleted) {
+    if (!partial && walkCompleted && !emptyRootKept) {
       await imageRepo.updateFolderScanMeta(
         folder.id,
         discoveredPathSet.size,

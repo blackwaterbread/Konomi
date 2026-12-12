@@ -2,11 +2,7 @@ import { createBackgroundTasks } from "@core/services/background-tasks";
 import path from "path";
 import type { EventSender } from "@core/types/event-sender";
 import { getDB } from "./db";
-import {
-  listAvailableDirectories,
-  dataRootExists,
-  isUnderDataRoot,
-} from "./lib/data-root";
+import { listAvailableDirectories } from "./lib/data-root";
 import { createPrismaFolderRepo } from "@core/lib/repositories/prisma-folder-repo";
 import { createPrismaImageRepo } from "@core/lib/repositories/prisma-image-repo";
 import { createPrismaCategoryRepo } from "@core/lib/repositories/prisma-category-repo";
@@ -178,6 +174,8 @@ export function createServices(sender: EventSender) {
     searchStats: searchStatsAdapter,
     ignoredDuplicates: { isIgnored: isIgnoredDuplicatePath },
     similarityCache: similarityCacheAdapter,
+    // Folder roots are volume mounts here; an empty one is a detached mount.
+    keepRowsWhenRootEmpty: true,
   });
 
   const imageService = createImageService({
@@ -222,39 +220,12 @@ function normalizeFsPath(p: string): string {
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
-async function reconcileRemovedFolders(services: Services): Promise<number> {
-  // Guard: if DATA_ROOT itself is missing, don't assume every folder was
-  // removed — that could wipe a user's entire library on a misconfigured
-  // restart. Skip reconciliation entirely in that case.
-  if (!(await dataRootExists())) {
-    log.warn("DATA_ROOT missing, skipping folder reconciliation");
-    return 0;
-  }
-
-  const detected = await listAvailableDirectories();
-  const detectedPaths = new Set(detected.map((d) => normalizeFsPath(d.path)));
-  const existing = await services.folderService.list();
-
-  let removed = 0;
-  for (const folder of existing) {
-    // Defensive: only reconcile folders under DATA_ROOT. Web-server folders
-    // always are, but skip any outliers to avoid deleting unrelated state.
-    if (!isUnderDataRoot(folder.path)) continue;
-    if (detectedPaths.has(normalizeFsPath(folder.path))) continue;
-    try {
-      await services.folderService.delete(folder.id);
-      removed++;
-      log.info(`Auto-removed missing folder: ${folder.name} (${folder.path})`);
-    } catch (err) {
-      log.errorWithStack(
-        `Failed to auto-remove folder ${folder.path}`,
-        err as Error,
-      );
-    }
-  }
-  return removed;
-}
-
+// Folders whose directory is gone are not removed here (or anywhere
+// automatically). /images always exists in the container, so a volume whose
+// host source is briefly unavailable looks exactly like a removed one, and
+// deleting the folder would take its favorites and category memberships with
+// it. The scan skips an unreadable root and keeps its rows; the user removes a
+// folder from the UI once its volume is really gone (DELETE /api/folders/:id).
 async function autoRegisterFolders(services: Services): Promise<number> {
   const detected = await listAvailableDirectories();
   if (detected.length === 0) return 0;
@@ -285,9 +256,6 @@ export async function bootstrap(services: Services): Promise<void> {
 
   await services.duplicateService.ensureIgnoredLoaded();
   log.info("Loaded ignored duplicate paths");
-
-  const removed = await reconcileRemovedFolders(services);
-  if (removed > 0) log.info(`Auto-removed ${removed} folder(s)`);
 
   const registered = await autoRegisterFolders(services);
   if (registered > 0) log.info(`Auto-registered ${registered} folder(s)`);
