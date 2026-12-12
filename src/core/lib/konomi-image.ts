@@ -1,4 +1,7 @@
 import path from "path";
+import { createLogger } from "@core/lib/logger";
+
+const log = createLogger("konomi-image");
 
 interface NaiLsbResult {
   rgb: Buffer;
@@ -70,7 +73,10 @@ function getNative(): KonomiImageNative | null {
     const addonPath = path.join(prebuildsRoot, platform, "konomi-image.node");
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     _native = require(addonPath) as KonomiImageNative;
-  } catch {
+  } catch (err) {
+    // Every caller degrades quietly (JS fallback, original file, no metadata),
+    // so this line is the only trace of a missing or unloadable addon.
+    log.warn("Native addon unavailable", { error: String(err) });
     _native = null;
   }
   return _native;

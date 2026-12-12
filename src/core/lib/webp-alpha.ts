@@ -1,4 +1,7 @@
 import path from "path";
+import { createLogger } from "@core/lib/logger";
+
+const log = createLogger("webp-alpha");
 
 interface WebpAlphaResult {
   alpha: Buffer;
@@ -36,7 +39,10 @@ function getNative(): WebpAlphaNative | null {
     const addonPath = path.join(prebuildsRoot, platform, "webp-alpha.node");
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     _native = require(addonPath) as WebpAlphaNative;
-  } catch {
+  } catch (err) {
+    // Every caller degrades quietly (no WebP metadata, original file), so this
+    // line is the only trace of a missing or unloadable addon.
+    log.warn("Native addon unavailable", { error: String(err) });
     _native = null;
   }
   return _native;
