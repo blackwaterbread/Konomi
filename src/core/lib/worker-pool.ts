@@ -1,4 +1,16 @@
+import os from "os";
 import { Worker } from "worker_threads";
+
+/**
+ * Worker count for the metadata and pHash pools: `KONOMI_WORKER_THREADS` when
+ * it is a positive integer, otherwise max(4, min(availableParallelism - 1, 8)).
+ * A low-power NAS can lower it to spend less CPU and memory per scan.
+ */
+export function defaultPoolSize(): number {
+  const raw = (process.env.KONOMI_WORKER_THREADS ?? "").trim();
+  if (/^\d+$/.test(raw) && Number(raw) > 0) return Number(raw);
+  return Math.max(4, Math.min(os.availableParallelism() - 1, 8));
+}
 
 // ---------------------------------------------------------------------------
 // Generic worker pool — runs file-processing tasks across worker threads.

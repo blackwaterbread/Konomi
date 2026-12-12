@@ -17,6 +17,7 @@ import { createLogger } from "@core/lib/logger";
 import { setDBProvider, runMigrations } from "@core/lib/db";
 import { naiPool } from "@core/lib/image-infra";
 import { pHashPool } from "@core/lib/phash";
+import { defaultPoolSize } from "@core/lib/worker-pool";
 import { getDB, ensureDatabase, disconnectDB } from "./db";
 
 // Dev defaults — Electron app sets these via bridge env vars
@@ -117,7 +118,9 @@ async function main() {
 
   // ── Start ────────────────────────────────
   await app.listen({ port: PORT, host: HOST });
-  log.info(`Konomi Web server listening on ${HOST}:${PORT}`);
+  log.info(
+    `Konomi Web server listening on ${HOST}:${PORT} (worker threads: ${defaultPoolSize()})`,
+  );
 
   // ── Graceful shutdown ────────────────────
   // Sequence:

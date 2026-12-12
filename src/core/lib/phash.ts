@@ -1,8 +1,7 @@
-import os from "os";
 import path from "path";
 import { getDB, getRawDB, getDialect, insertIgnore } from "./db";
 import { withConcurrency, type CancelToken } from "@core/lib/scanner";
-import { WorkerPool } from "@core/lib/worker-pool";
+import { WorkerPool, defaultPoolSize } from "@core/lib/worker-pool";
 import { computeAllPairs, type AllPairsInput, type AllPairsResult } from "@core/lib/konomi-image";
 import {
   type SimilarityImage,
@@ -31,7 +30,7 @@ const SIMILARITY_CACHE_TABLE = "ImageSimilarityCache";
 const SIMILARITY_CACHE_META_TABLE = "ImageSimilarityCacheMeta";
 
 // Run pHash computations in worker threads to avoid blocking the main process.
-const POOL_SIZE = Math.max(4, Math.min(os.availableParallelism() - 1, 8));
+const POOL_SIZE = defaultPoolSize();
 const WORKER_PATH = path.join(__dirname, "phash.worker.js");
 
 export const pHashPool = new WorkerPool<string | null>({

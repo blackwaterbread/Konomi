@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WorkerPool } from "@core/lib/worker-pool";
+import os from "os";
+import { WorkerPool, defaultPoolSize } from "@core/lib/worker-pool";
 
 // A `worker_threads.Worker` stand-in that never answers on its own: each test
 // decides when a worker finishes or fails, so the pool's bookkeeping can be
@@ -352,4 +353,27 @@ describe("WorkerPool (eager)", () => {
     vi.advanceTimersByTime(5000);
     expect(live()).toHaveLength(2);
   });
+});
+
+describe("defaultPoolSize", () => {
+  const original = process.env.KONOMI_WORKER_THREADS;
+  const auto = Math.max(4, Math.min(os.availableParallelism() - 1, 8));
+
+  afterEach(() => {
+    if (original === undefined) delete process.env.KONOMI_WORKER_THREADS;
+    else process.env.KONOMI_WORKER_THREADS = original;
+  });
+
+  it("uses KONOMI_WORKER_THREADS when it is a positive integer", () => {
+    process.env.KONOMI_WORKER_THREADS = " 2 ";
+    expect(defaultPoolSize()).toBe(2);
+  });
+
+  it.each(["", "0", "-1", "abc", "2x", "1.5"])(
+    "falls back to the CPU-based size for %j",
+    (value) => {
+      process.env.KONOMI_WORKER_THREADS = value;
+      expect(defaultPoolSize()).toBe(auto);
+    },
+  );
 });

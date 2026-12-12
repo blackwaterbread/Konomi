@@ -41,6 +41,7 @@ vi.mock("@core/lib/worker-pool", () => ({
       return Promise.resolve();
     }
   },
+  defaultPoolSize: () => 4,
 }));
 
 vi.mock("@core/services/category-service", () => ({
