@@ -140,9 +140,22 @@ ENV KONOMI_DATA_ROOT=/images
 ENV KONOMI_USER_DATA=/config
 ENV KONOMI_PROMPTS_DB_PATH=/app/resources/prompts.db
 ENV DATABASE_URL=mysql://konomi:konomi@127.0.0.1:3306/konomi
-# PUID/PGID intentionally have no defaults — entrypoint.sh requires the
-# operator to set them so the container can read bind-mounted volumes.
-ENV TZ=Asia/Seoul
+# Every setting an operator may change is declared here, so container UIs that
+# list an image's variables (Synology Container Manager) show them.
+# PUID/PGID are required and declared empty: entrypoint.sh refuses to start
+# until they name the host UID/GID that owns the mounted /images.
+ENV PUID="" \
+    PGID=""
+# Optional (README → Docker): file mode mask for files the app creates,
+# server log level, metadata/pHash worker threads (empty = 4–8 by CPU count),
+# the built-in MariaDB's InnoDB buffer pool, and whether to start it at all
+# (false = use DATABASE_URL's server).
+ENV TZ=Asia/Seoul \
+    UMASK=022 \
+    KONOMI_LOG_LEVEL=info \
+    KONOMI_WORKER_THREADS="" \
+    KONOMI_DB_BUFFER_POOL_SIZE=128M \
+    KONOMI_EMBEDDED_DB=true
 
 RUN mkdir -p /images /config
 

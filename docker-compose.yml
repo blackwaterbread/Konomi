@@ -8,17 +8,23 @@ services:
     # the default 10s can cut that short on a large library.
     stop_grace_period: 30s
     ports:
+      # host:container — change the left side to use another host port
       - "3000:3000"
     environment:
-      - KONOMI_DATA_ROOT=/images
-      # Required: set to the host UID/GID that owns the /images mount.
-      # See docs/docker.md → "Finding your UID / GID".
+      # Required: the host UID/GID that owns the /images mount (`id <user>`).
       - PUID=1000
       - PGID=1000
       - TZ=Asia/Seoul
+      # Optional — defaults shown:
+      # - UMASK=022                     # 002 to make created files group-writable
+      # - KONOMI_LOG_LEVEL=info         # debug | info | warn | error
+      # - KONOMI_WORKER_THREADS=        # metadata/pHash workers; empty = 4–8 by CPU count
+      # - KONOMI_DB_BUFFER_POOL_SIZE=128M
+      # External MariaDB/MySQL instead of the built-in one:
+      # - KONOMI_EMBEDDED_DB=false
+      # - DATABASE_URL=mysql://user:password@host:3306/konomi
     volumes:
-      # Mount host image directories into /images
-      # Each subdirectory becomes a folder in the UI.
+      # Each directory directly under /images becomes a folder in the UI.
       # Read-write so in-app delete, duplicate cleanup and NovelAI generation
       # can write; with :ro those actions fail.
       - /path/to/your/images:/images

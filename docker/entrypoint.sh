@@ -31,6 +31,31 @@ fi
 case "$PUID" in *[!0-9]*) echo "ERROR: PUID must be numeric, got: $PUID" >&2; exit 1 ;; esac
 case "$PGID" in *[!0-9]*) echo "ERROR: PGID must be numeric, got: $PGID" >&2; exit 1 ;; esac
 
+# ── Optional settings (defaults are declared in the Dockerfile) ──
+# UMASK: permissions of files the app creates (thumbnails, NovelAI images).
+UMASK="${UMASK:-022}"
+case "$UMASK" in
+  "" | *[!0-7]*)
+    echo "ERROR: UMASK must be an octal number such as 022 or 002, got: $UMASK" >&2
+    exit 1 ;;
+esac
+# KONOMI_DB_BUFFER_POOL_SIZE: InnoDB buffer pool of the built-in MariaDB.
+KONOMI_DB_BUFFER_POOL_SIZE="${KONOMI_DB_BUFFER_POOL_SIZE:-128M}"
+case "$KONOMI_DB_BUFFER_POOL_SIZE" in
+  "" | [!0-9]* | *[!0-9KMGkmg]*)
+    echo "ERROR: KONOMI_DB_BUFFER_POOL_SIZE must look like 128M or 1G, got: $KONOMI_DB_BUFFER_POOL_SIZE" >&2
+    exit 1 ;;
+esac
+# KONOMI_EMBEDDED_DB=false: use DATABASE_URL's server and do not start the
+# built-in MariaDB at all.
+case "${KONOMI_EMBEDDED_DB:-true}" in
+  true | 1 | yes) EMBEDDED_DB=1 ;;
+  false | 0 | no) EMBEDDED_DB="" ;;
+  *)
+    echo "ERROR: KONOMI_EMBEDDED_DB must be true or false, got: $KONOMI_EMBEDDED_DB" >&2
+    exit 1 ;;
+esac
+
 # ── MariaDB ──────────────────────────────────────────────────
 # root authenticates over the socket (unix_socket), so no password is stored.
 mariadb_root() {
@@ -55,7 +80,8 @@ start_mariadb() {
   echo "Starting MariaDB..."
   mariadbd --user=mysql --datadir="$KONOMI_DB_DATA" \
     --skip-networking=0 --bind-address=127.0.0.1 --port=3306 \
-    --socket="$SOCKET" &
+    --socket="$SOCKET" \
+    --innodb-buffer-pool-size="$KONOMI_DB_BUFFER_POOL_SIZE" &
   MARIADB_PID=$!
 
   i=0
@@ -116,7 +142,15 @@ trap forward_signal TERM INT HUP
 
 # ── Main ─────────────────────────────────────────────────────
 mkdir -p /config
-start_mariadb
+if [ -n "$EMBEDDED_DB" ]; then
+  case "$DATABASE_URL" in
+    *@127.0.0.1:* | *@127.0.0.1/* | *@localhost:* | *@localhost/*) ;;
+    *) echo "NOTE: DATABASE_URL points to another server; set KONOMI_EMBEDDED_DB=false to skip starting the built-in MariaDB" >&2 ;;
+  esac
+  start_mariadb
+else
+  echo "KONOMI_EMBEDDED_DB=false: using the server in DATABASE_URL; the built-in MariaDB is not started"
+fi
 
 # Stopped while MariaDB was starting: do not start the app at all.
 if [ -n "$STOP_REQUESTED" ]; then
@@ -131,7 +165,8 @@ find /config -path "$KONOMI_DB_DATA" -prune -o \
   \( ! -user "$PUID" -o ! -group "$PGID" \) -exec chown "$PUID:$PGID" {} + \
   || echo "WARNING: could not change the owner of every file under /config" >&2
 
-echo "Starting Konomi as uid=$PUID gid=$PGID"
+echo "Starting Konomi as uid=$PUID gid=$PGID umask=$UMASK"
+umask "$UMASK"
 gosu "$PUID:$PGID" "$@" &
 APP_PID=$!
 # A signal that arrived between the check above and here found no APP_PID.

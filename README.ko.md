@@ -52,6 +52,19 @@ docker run -d --name konomi --stop-timeout 30 -p 3000:3000 \
 * 폴더는 자동으로 삭제되지 않으므로, NAS 공유가 잠깐 끊겨도 즐겨찾기와 카테고리가 사라지지 않습니다. 폴더를 없애려면 볼륨 마운트를 제거한 뒤 사이드바에서 폴더를 우클릭해 삭제하세요.
 * 로그인 기능이 없습니다. 신뢰할 수 있는 네트워크 안에서만 쓰거나, 인증을 거는 리버스 프록시 뒤에 두세요.
 
+설정 (환경 변수. Synology Container Manager에서는 컨테이너의 환경 변수 설정에 목록으로 나옵니다):
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `PUID`, `PGID` | (필수) | 이미지 폴더를 소유한 호스트 사용자·그룹 ID |
+| `TZ` | `Asia/Seoul` | 시간대 |
+| `UMASK` | `022` | Konomi가 만드는 파일(썸네일, NovelAI 생성 이미지)의 권한 마스크. `002`면 그룹도 쓸 수 있습니다 |
+| `KONOMI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `KONOMI_WORKER_THREADS` | (자동, 4–8) | 메타데이터 읽기·이미지 해시 계산 스레드 수. 코어가 적거나 메모리가 작은 NAS에서는 낮추세요(예: `2`) |
+| `KONOMI_DB_BUFFER_POOL_SIZE` | `128M` | 내장 MariaDB 메모리. 라이브러리가 크면 `256M`, `1G` 등으로 |
+| `KONOMI_EMBEDDED_DB` | `true` | `false`로 하면 내장 MariaDB 대신 `DATABASE_URL`(`mysql://user:password@host:3306/konomi`)의 MariaDB/MySQL을 씁니다. 그 사용자에게 DB 생성 권한이 있거나 DB를 미리 만들어 둬야 합니다 |
+| `KONOMI_PORT` | `3000` | 컨테이너 안쪽 포트. 호스트 포트를 바꾸려면 이 값 대신 포트 매핑(`-p 8080:3000`)을 바꾸세요 |
+
 이미지를 직접 빌드하려면 저장소의 `docker-compose.yml`을 쓰면 됩니다.
 
 ## 라이선스

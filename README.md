@@ -52,6 +52,19 @@ Then open `http://<host>:3000`.
 * Folders are never removed automatically, so a NAS share that is briefly unavailable does not lose favorites or categories. To remove a folder, remove its volume mount, then delete the folder from the sidebar's right-click menu.
 * There is no login. Keep it on a trusted network, or put it behind a reverse proxy that requires authentication.
 
+Settings (environment variables; Synology Container Manager lists them in the container's environment settings):
+
+| Variable | Default | Description |
+|---|---|---|
+| `PUID`, `PGID` | (required) | Host user and group that own your image folders |
+| `TZ` | `Asia/Seoul` | Time zone |
+| `UMASK` | `022` | Permission mask for files Konomi creates (thumbnails, NovelAI images); `002` makes them group-writable |
+| `KONOMI_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `KONOMI_WORKER_THREADS` | (auto, 4–8) | Threads that read metadata and compute image hashes. Lower it (e.g. `2`) on a NAS with few cores or little memory |
+| `KONOMI_DB_BUFFER_POOL_SIZE` | `128M` | Memory for the built-in MariaDB, e.g. `256M` or `1G` for a large library |
+| `KONOMI_EMBEDDED_DB` | `true` | `false` to use your own MariaDB/MySQL through `DATABASE_URL` (`mysql://user:password@host:3306/konomi`); that user must be able to create the database, or create it beforehand |
+| `KONOMI_PORT` | `3000` | Port inside the container. To use another port on the host, change the port mapping (`-p 8080:3000`) instead |
+
 To build the image yourself, use the `docker-compose.yml` in this repository.
 
 ## License
