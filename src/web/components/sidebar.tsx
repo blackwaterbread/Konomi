@@ -651,6 +651,10 @@ const SidebarFolderRow = memo(function SidebarFolderRow({
 
   const inputRef = useRef<HTMLInputElement>(null);
   const skipCommitRef = useRef(false);
+  // Set by the context menu's rename item. The menu traps focus while open and
+  // hands it back to its trigger as it closes, so the input's autoFocus never
+  // sticks; onCloseAutoFocus gives it to the input instead.
+  const focusInputOnMenuCloseRef = useRef(false);
   const [editingName, setEditingName] = useState<string | null>(null);
   const isEditing = editingName !== null;
   const currentEditingName = editingName ?? folder.name;
@@ -879,7 +883,15 @@ const SidebarFolderRow = memo(function SidebarFolderRow({
           )}
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent className="w-48">
+      <ContextMenuContent
+        className="w-48"
+        onCloseAutoFocus={(e) => {
+          if (!focusInputOnMenuCloseRef.current) return;
+          focusInputOnMenuCloseRef.current = false;
+          e.preventDefault();
+          inputRef.current?.focus();
+        }}
+      >
         {isElectron && (
           <>
             <ContextMenuItem
@@ -909,7 +921,13 @@ const SidebarFolderRow = memo(function SidebarFolderRow({
         >
           {t("sidebar.folders.isolate")}
         </ContextMenuItem>
-        <ContextMenuItem disabled={isScanning} onSelect={handleStartEditing}>
+        <ContextMenuItem
+          disabled={isScanning}
+          onSelect={() => {
+            focusInputOnMenuCloseRef.current = true;
+            handleStartEditing();
+          }}
+        >
           {t("sidebar.folders.rename")}
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => setPropertiesOpen(true)}>
@@ -1219,6 +1237,9 @@ const SidebarCategoryRow = memo(function SidebarCategoryRow({
 
   const inputRef = useRef<HTMLInputElement>(null);
   const skipCommitRef = useRef(false);
+  // Same as the folder row: the rename item's input gets focus from
+  // onCloseAutoFocus, since the closing menu would hand it to its trigger.
+  const focusInputOnMenuCloseRef = useRef(false);
   const [editingName, setEditingName] = useState<string | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const isEditing = editingName !== null;
@@ -1378,8 +1399,21 @@ const SidebarCategoryRow = memo(function SidebarCategoryRow({
         </div>
       </ContextMenuTrigger>
       {!category.isBuiltin && (
-        <ContextMenuContent className="w-48">
-          <ContextMenuItem onSelect={handleStartEditing}>
+        <ContextMenuContent
+          className="w-48"
+          onCloseAutoFocus={(e) => {
+            if (!focusInputOnMenuCloseRef.current) return;
+            focusInputOnMenuCloseRef.current = false;
+            e.preventDefault();
+            inputRef.current?.focus();
+          }}
+        >
+          <ContextMenuItem
+            onSelect={() => {
+              focusInputOnMenuCloseRef.current = true;
+              handleStartEditing();
+            }}
+          >
             {t("sidebar.categories.rename")}
           </ContextMenuItem>
           <ContextMenuSub>
