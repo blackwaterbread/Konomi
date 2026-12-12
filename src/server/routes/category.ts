@@ -20,13 +20,16 @@ export function registerCategoryRoutes(app: FastifyInstance, services: Services)
     "/api/categories/:id",
     async (req) => {
       const id = Number(req.params.id);
+      // The client replaces its row with the reply (`window.category.rename`
+      // / `setColor` return the category, as the Electron IPC does).
+      let updated = null;
       if (req.body.name !== undefined) {
-        await categoryService.rename(id, req.body.name);
+        updated = await categoryService.rename(id, req.body.name);
       }
       if (req.body.color !== undefined) {
-        await categoryService.updateColor(id, req.body.color);
+        updated = await categoryService.updateColor(id, req.body.color);
       }
-      return null;
+      return updated;
     },
   );
 

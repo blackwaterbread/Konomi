@@ -2,6 +2,7 @@ import fs from "fs/promises";
 import path from "path";
 import type { FastifyInstance } from "fastify";
 import type { Services } from "../services";
+import type { FolderDuplicateGroupResolution } from "@core/lib/duplicate-detect";
 import { listAvailableDirectories, isUnderDataRoot } from "../lib/data-root";
 
 export function registerFolderRoutes(app: FastifyInstance, services: Services) {
@@ -101,11 +102,21 @@ export function registerFolderRoutes(app: FastifyInstance, services: Services) {
     },
   );
 
-  app.post<{ Body: { resolutions: any[] } }>(
+  app.post<{ Body: { resolutions: FolderDuplicateGroupResolution[] } }>(
     "/api/folders/duplicates/resolve",
-    async (req) => {
+    async (req, reply) => {
+      // `resolve` unlinks the paths it is handed, both incoming and existing.
+      // Refuse the whole request if any of them is outside DATA_ROOT.
+      const resolutions = req.body?.resolutions ?? [];
+      const paths = resolutions.flatMap((r) => [
+        ...(r.incomingPaths ?? []),
+        ...(r.existingEntries ?? []).map((e) => e.path),
+      ]);
+      if (paths.some((p) => typeof p !== "string" || !isUnderDataRoot(p))) {
+        return reply.code(403).send({ error: "Path is not under data root" });
+      }
       const resolved = await duplicateService.resolve(
-        req.body.resolutions,
+        resolutions,
         (done, total) =>
           sender.send("image:searchStatsProgress", { done, total }),
       );

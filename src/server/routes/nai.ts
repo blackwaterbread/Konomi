@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { Services } from "../services";
 import type { NaiConfigPatch, GenerateParams } from "@core/services/nai-gen-service";
 import { createLogger } from "@core/lib/logger";
+import { isUnderDataRoot } from "../lib/data-root";
 
 const log = createLogger("web/routes/nai");
 
@@ -24,7 +25,17 @@ export function registerNaiRoutes(app: FastifyInstance, services: Services) {
     return naiGenService.updateConfig(req.body);
   });
 
-  app.post<{ Body: GenerateParams }>("/api/nai/generate", async (req) => {
+  app.post<{ Body: GenerateParams }>("/api/nai/generate", async (req, reply) => {
+    // The service creates outputFolder and writes the image into it; on the
+    // server that must stay inside DATA_ROOT like every other file access.
+    const outputFolder = req.body?.outputFolder;
+    if (typeof outputFolder === "string" && outputFolder.trim() !== "") {
+      if (!isUnderDataRoot(outputFolder)) {
+        return reply
+          .code(403)
+          .send({ error: "Output folder is not under data root" });
+      }
+    }
     const outPath = await naiGenService.generate(req.body, (dataUrl: string) => {
       sender.send("nai:generatePreview", dataUrl);
     });

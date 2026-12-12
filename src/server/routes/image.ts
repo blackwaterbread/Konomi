@@ -15,6 +15,7 @@ import {
 } from "@core/lib/phash";
 import { decrementImageSearchStatsForRows } from "@core/lib/search-stats-store";
 import type { SearchStatSource } from "@core/types/repository";
+import { isUnderDataRoot } from "../lib/data-root";
 
 export function registerImageRoutes(app: FastifyInstance, services: Services) {
   const {
@@ -166,7 +167,11 @@ export function registerImageRoutes(app: FastifyInstance, services: Services) {
   });
 
   // ── Delete ───────────────────────────────
-  app.post<{ Body: { path: string } }>("/api/images/delete", async (req) => {
+  app.post<{ Body: { path: string } }>("/api/images/delete", async (req, reply) => {
+    // The path comes from the client and is unlinked as is.
+    if (typeof req.body?.path !== "string" || !isUnderDataRoot(req.body.path)) {
+      return reply.code(403).send({ error: "Path is not under data root" });
+    }
     const existing = await services.imageRepo.findByPath(req.body.path);
     await fs.promises.unlink(req.body.path).catch((err: NodeJS.ErrnoException) => {
       if (err.code !== "ENOENT") throw err;
