@@ -912,6 +912,8 @@ const ko = {
     },
     errors: {
       folderDeleteFailed: "폴더 삭제 실패: {{message}}",
+      folderRenameFailed: "폴더 이름 변경 실패: {{message}}",
+      folderCancelFailed: "폴더 추가 취소 실패: {{message}}",
     },
     categories: {
       favorites: "즐겨찾기",

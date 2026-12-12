@@ -919,6 +919,8 @@ const en = {
     },
     errors: {
       folderDeleteFailed: "Failed to delete folder: {{message}}",
+      folderRenameFailed: "Failed to rename folder: {{message}}",
+      folderCancelFailed: "Failed to cancel adding the folder: {{message}}",
     },
     categories: {
       favorites: "Favorites",
