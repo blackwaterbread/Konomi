@@ -11,6 +11,7 @@ bun run dev          # Start dev server (Electron + Vite HMR)
 bun run build        # Typecheck + build for production
 bun run build:win    # Build Windows installer
 bun run typecheck    # Run both node + web typechecks
+bun run typecheck:server  # Server typecheck (needs db:generate:server first; not part of typecheck/build)
 bun run lint         # ESLint
 bun run db:migrate   # Run Prisma migrations (app must be closed first — SQLite locks)
 bun run db:generate  # Regenerate Prisma client after schema changes
@@ -117,7 +118,7 @@ Renderer → window.image.scan()
 - `src/core/lib/comfyui.ts` — ComfyUI PNG metadata: walks the API prompt graph in the `prompt` text chunk, falls back to `workflow` widget values
 - `src/core/lib/png-meta.ts` — shared PNG chunk/text helpers used by metadata readers
 - `src/core/lib/logger.ts` — logging utilities
-- `src/core/services/scan-service.ts` — `createScanService`: scan coordinator (`scanAll`, `scanOne`), duplicate detection. `syncFolder` writes changed files in batches of up to `BATCH_SIZE` (100) rows, one `upsertBatch` transaction each (32-row INSERT chunks inside), and pushes one `image:batch` per batch. Search-stat before rows are read before each `upsertBatch`, and the before/after pairs are folded into a delta accumulator only once it commits — a mid-walk batch whose write fails is rolled back, skipped by `processFile` and retried by the next scan, with no stats; a stale-row chunk is folded once its `deleteByIds` resolves. The deltas are applied once per target, in one transaction, after the folder's steps: when it finishes, on a cancelled scan (for the rows it wrote), and when the final flush or a stale-row step throws (for what committed before it) — that error is then rethrown (an apply failure after it is only logged), Phase 4 is skipped and `scanAll` skips the remaining targets. The progress denominator comes from `Folder.lastScanFileCount` per target, with a counting walk only where there is no usable count (see `image:scanProgress` under Push Events), so a boot scan walks each folder once
+- `src/core/services/scan-service.ts` — `createScanService`: scan coordinator (`scanAll`, `scanOne`), duplicate detection. `syncFolder` writes changed files in batches of up to `BATCH_SIZE` (100) rows, one `upsertBatch` transaction each (32-row INSERT chunks inside), and pushes one `image:batch` per batch. Search-stat before rows are read before each `upsertBatch`, and the before/after pairs are folded into a delta accumulator only once it commits — a mid-walk batch whose write fails is rolled back, skipped by `processFile` and retried by the next scan, with no stats; a stale-row chunk is folded once its `deleteByIds` resolves. The deltas are applied once per target, in one transaction, after the folder's steps: when it finishes, on a cancelled scan (for the rows it wrote), and when the final flush or a stale-row step throws (for what committed before it) — that error is then rethrown (an apply failure after it is only logged), Phase 4 is skipped and `scanAll` skips the remaining targets. The progress denominator comes from `Folder.lastScanFileCount` per target, with a counting walk only where there is no usable count (see `image:scanProgress` under Push Events), so a boot scan walks each folder once. With the `keepRowsWhenRootEmpty` dep (server only), a whole-folder walk that finds no file under a root holding rows neither prunes nor stores the count
 - `src/core/services/folder-service.ts` — `createFolderService`: CRUD, subfolder paths, stats
 - `src/core/services/category-service.ts` — `createCategoryService`: CRUD + `seedBuiltins`, `addImagesByPrompt`
 - `src/core/services/prompt-builder-service.ts` — `createPromptBuilderService`: prompt group/token CRUD + reorder + builtin seeding
@@ -353,7 +354,7 @@ Considered and not adopted:
 ## Explicit Refresh (no real-time watcher)
 - No real-time `fs.watch` based watcher for image files — OS-level event reliability cannot be
   guaranteed on NAS / SMB / slow IO. (The server's `data-root-watcher` only watches
-  `KONOMI_DATA_ROOT` for added/removed volume directories.)
+  `KONOMI_DATA_ROOT` for newly added volume directories.)
 - **External file changes**: surfaced only when the user clicks the
   sidebar `RefreshCw` button (sidebar folders section header → `onRescanAll`
   prop → `runScan({ refreshPage: true })`). Disabled while
@@ -518,7 +519,7 @@ Considered and not adopted:
 - `image:scanActive` — `{ active, scanId }` — server only, from `setScanActive` (every scan path) and the hello frame. `scanId` names the running scan, or the last one while none runs: `setScanActive(true)` takes the next id, seeded from `Date.now()` so ids keep growing across a restart. The `/api/images/scan` reply carries the `scanId` to wait for (its own scan when `started`, the running one when `alreadyRunning`); `browser-api` resolves once the socket shows that scan finished — `{ active: false }` with that id or a later one, or `{ active: true }` with a later one — whichever of the reply and the frames arrives last, taking `cancelled` from that scan's `image:scanComplete`
 - `image:scanComplete` — `{ cancelled, error? }` — server only, after a `/api/images/scan` scan or a `data-root-watcher` scan
 - `image:rescanMetadataComplete` — `{ count }` — server only, when the fire-and-forget metadata rescan ends
-- `folder:listChanged` — `{ added, removed }` — server only, from `data-root-watcher` after it registers/removes folders
+- `folder:listChanged` — `{ added, removed }` — server only, from `data-root-watcher` after it registers folders (`removed: 0`) and from `DELETE /api/folders/:id` (`added: 0, removed: 1`)
 
 ## Patterns
 - `image:batch` consumer: `useImageEventSubscriptions` (`useImageWatchBootstrap.ts`) reads only `id`, `folderId`, `isNew`. It drops batches while `scanningRef` / `rescanningRef` is set (the scan's own completion refreshes the page); otherwise it passes `isNew === true` ids in visible folders to `addPendingNewIds` (the "새 이미지" banner), schedules a search-stat refresh (180 ms) and a 1 s debounced subfolder refresh. Rows are never merged into gallery state
@@ -545,9 +546,9 @@ Considered and not adopted:
 - `src/server/db.ts` — MariaDB PrismaClient singleton (`DATABASE_URL` env var, default `mysql://root:mariadb@127.0.0.1:3306/konomi`). When the variable is unset the module writes the default back to `process.env.DATABASE_URL` at load, so core `runMigrations` (which reads the env) migrates the database `ensureDatabase` created
 - `src/server/lib/spa.ts` — `registerSpa(app, webDistDir)`: `@fastify/static` (`wildcard: false`) for the built SPA plus the not-found handler — `index.html` for client routes, JSON 404 under `/api` and `/ws`
 - `src/server/sender.ts` — `createWebSocketSender`: broadcasts push events to all connected WebSocket clients
-- `src/server/services.ts` — wires core services with Prisma repos + adapters; `bootstrap()` seeds builtins, loads ignored duplicate paths and reconciles folders with the directories under `KONOMI_DATA_ROOT` (removes vanished ones, auto-registers new ones); `runInitialScan()` runs the startup scan
+- `src/server/services.ts` — wires core services with Prisma repos + adapters; `bootstrap()` seeds builtins, loads ignored duplicate paths and auto-registers directories under `KONOMI_DATA_ROOT` that are not yet folders; `runInitialScan()` runs the startup scan. Passes `keepRowsWhenRootEmpty: true` to the scan service (see Docker Volume–Based Folder Management)
 - `src/server/lib/data-root.ts` — `KONOMI_DATA_ROOT` scanning + path validation
-- `src/server/lib/data-root-watcher.ts` — watches `KONOMI_DATA_ROOT` itself (`fs.watch` + 60s poll) for added/removed volume directories, reruns that reconciliation and scans newly registered folders; it does not watch image files
+- `src/server/lib/data-root-watcher.ts` — watches `KONOMI_DATA_ROOT` itself (`fs.watch` + 60s poll) for new volume directories, registers them and scans the newly registered folders; it never removes folders and does not watch image files. On Docker Desktop bind mounts `fs.watch` sees no events, so only the poll picks up a new mount
 
 ### Routes
 - `src/server/routes/folder.ts` — folder CRUD, available directories, duplicate detection/resolution
@@ -563,7 +564,18 @@ Considered and not adopted:
 - `GET /api/folders/available` — lists 1-depth subdirectories under `KONOMI_DATA_ROOT` (hidden dirs excluded)
 - `POST /api/folders` — validates that the path is under `KONOMI_DATA_ROOT` before creating
 - Web UI: sidebar "+" button opens `AvailableFoldersDialog`, a read-only list of the detected directories — registered ones with a checkmark, the rest pending until the next reconcile auto-registers them
+- Folders are never removed automatically. `/images` always exists in the container (image directory + mount point), so a volume whose host source is briefly unavailable looks exactly like a removed one, and removing the folder would delete its rows with their favorites and category memberships. A folder whose root cannot be opened is skipped by the scan (rows kept). A root that exists but is empty — what a bind mount shows when its host source is gone — keeps its rows too: the server creates the scan service with `keepRowsWhenRootEmpty: true` (whole-folder walks only; a requested `subPath` still prunes; the desktop app leaves it off)
+- `DELETE /api/folders/:id` removes a folder only when its directory is confirmed gone (`stat` → ENOENT/ENOTDIR); otherwise 409, since the next reconcile would register the still-present directory again as a new, empty-of-metadata folder. The web sidebar shows "delete" in the folder context menu only (the hover trash button stays Electron-only)
+- Paths the client sends are checked with `isUnderDataRoot` before any file access: `/api/files/image*`, `/api/folders` (create), `/api/folders/subdirectories`, `/api/folders/duplicates`, and the writers `/api/images/delete`, `/api/folders/duplicates/resolve` (every incoming and existing path), `/api/nai/generate` (`outputFolder`) — 403 otherwise. There is no authentication: exposing the server beyond a trusted LAN needs a reverse proxy that authenticates
+- `browser-api` errors carry the server's `{ error }` text (`API <url>: <status> <error>`), which the UI's error toasts show
 - No filesystem browser or arbitrary path input needed — Docker isolation handles security
+
+### Docker Image (`Dockerfile`, `docker/entrypoint.sh`, `docker-compose.yml`)
+- Builder `node:22-trixie`, runtime `oven/bun:1-debian` (also trixie). Keep the two on the same Debian release: the native addons are linked against the builder's glibc / libpng / libwebp / libturbojpeg and must load against the runtime's packages. Bun refuses a glibc addon on musl, so an Alpine runtime cannot load them; a load failure is only a `Native addon unavailable` warning, and the callers fall back quietly (thumbnails served as originals, no WebP metadata, JS pHash)
+- MariaDB comes from `mariadb-server-core` + `mariadb-client-core` (no `mariadb-admin`: the entrypoint pings and shuts down with `mariadb -e`). Data in `/config/mysql`; `mariadb-upgrade` runs on every boot so a data directory from an older MariaDB is upgraded
+- The entrypoint must start as root (`--user` is refused) and requires `PUID`/`PGID` (no defaults). It starts MariaDB, then the app as `PUID:PGID` via `gosu` in the background, and stays as the supervisor: tini forwards `docker stop`'s SIGTERM to it, it forwards that to the app, waits for the app's own shutdown, then shuts MariaDB down. `exec`-ing the app instead would leave MariaDB to be SIGKILLed on every stop. compose sets `stop_grace_period: 30s`
+- `/config` (except `/config/mysql`) is re-owned to `PUID:PGID` on boot, touching only entries with another owner
+- The production `node_modules` comes from `bun install --production`: a package the server loads at runtime must be in a workspace's `dependencies` (`novelai-sdk-unofficial` is in `src/server/package.json` for that reason; Electron bundles it from the root devDependencies)
 
 ### Environment Variables
 | Variable | Default | Description |
@@ -575,7 +587,7 @@ Considered and not adopted:
 | `KONOMI_MIGRATIONS_PATH` | `<repoRoot>/prisma/migrations/mariadb` | SQL migration files directory |
 | `KONOMI_PREBUILDS_PATH` | `<repoRoot>/prebuilds` | Native addon prebuilds directory (`konomi-image`, `webp-alpha`) |
 | `KONOMI_LOG_LEVEL` | `debug` when `NODE_ENV=development`, else `info` | Minimum log level (`debug` / `info` / `warn` / `error`) for core's logger; also read by the Electron main and utility processes |
-| `KONOMI_PROMPTS_DB_PATH` | `<KONOMI_USER_DATA>/prompts.db` | Prompt-tag suggestion DB. In Electron the utility process honors it too (it inherits the env); main's bundled-DB sync and schema-version read always use `<userData>/prompts.db` |
+| `KONOMI_PROMPTS_DB_PATH` | `<KONOMI_USER_DATA>/prompts.db` | Prompt-tag suggestion DB. In Electron the utility process honors it too (it inherits the env); main's bundled-DB sync and schema-version read always use `<userData>/prompts.db`. The Docker image sets it to `/app/resources/prompts.db`: the bundled DB switched from WAL to a rollback journal at build time, because a read-only WAL database cannot be opened from a directory the app user cannot write |
 | `KONOMI_DATA_ROOT` | `/images` | Root directory for image folders (Docker volume mount point) |
 
 ### Web vs Electron Differences
