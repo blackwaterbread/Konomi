@@ -4,19 +4,24 @@ services:
     build: .
     container_name: konomi
     restart: unless-stopped
+    # The app drains running scans and MariaDB shuts down cleanly after it;
+    # the default 10s can cut that short on a large library.
+    stop_grace_period: 30s
     ports:
       - "3000:3000"
     environment:
       - KONOMI_DATA_ROOT=/images
       # Required: set to the host UID/GID that owns the /images mount.
       # See docs/docker.md → "Finding your UID / GID".
-      - PUID=0
-      - PGID=0
+      - PUID=1000
+      - PGID=1000
       - TZ=Asia/Seoul
     volumes:
       # Mount host image directories into /images
-      # Each subdirectory becomes a selectable folder in the UI
-      - /path/to/your/images:/images:ro
+      # Each subdirectory becomes a folder in the UI.
+      # Read-write so in-app delete, duplicate cleanup and NovelAI generation
+      # can write; with :ro those actions fail.
+      - /path/to/your/images:/images
       # Persistent config + Database data
       - konomi_data:/config
 

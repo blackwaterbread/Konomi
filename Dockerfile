@@ -3,7 +3,10 @@
 # ============================================================
 
 # ── Stage 1: Build ──────────────────────────────────────────
-FROM node:22-bookworm AS builder
+# Same Debian release as the runtime (oven/bun:1-debian is trixie): the native
+# addons link against this stage's glibc, libpng, libwebp and libturbojpeg and
+# have to load against the runtime's copies.
+FROM node:22-trixie AS builder
 
 RUN curl -fsSL https://bun.sh/install | bash
 ENV PATH="/root/.bun/bin:$PATH"
@@ -40,6 +43,11 @@ RUN bun run db:generate:server && bun run db:generate
 
 # Build web frontend
 RUN bun run build:web
+
+# The bundled prompts.db is in WAL mode. The runtime opens it read-only from
+# an image path the app user cannot write to, where SQLite cannot create the
+# -shm file a WAL database needs, so this copy switches to a rollback journal.
+RUN bun -e "const { Database } = require('bun:sqlite'); const db = new Database('database/prompts.db'); db.exec('PRAGMA journal_mode = DELETE'); db.close();"
 
 # Production deps + aggressive pruning
 RUN rm -rf node_modules && bun install --frozen-lockfile --production --ignore-scripts \
@@ -90,37 +98,23 @@ RUN rm -rf node_modules && bun install --frozen-lockfile --production --ignore-s
   printf 'module.exports.PrismaBetterSqlite3=function(){throw new Error("stub")}' > node_modules/@prisma/adapter-better-sqlite3/index.js && \
   echo "Pruning complete"
 
-# ── Stage 2: Extract minimal MariaDB from Alpine ───────────
-FROM alpine:3.22 AS mariadb-extract
+# ── Stage 2: Runtime ────────────────────────────────────────
+FROM oven/bun:1-debian AS runtime
 
-RUN apk add --no-cache mariadb mariadb-client
-
-# ── Stage 3: Runtime ────────────────────────────────────────
-FROM oven/bun:1-alpine AS runtime
-
-# Minimal runtime libs (no full MariaDB apk)
-RUN apk add --no-cache libpng libwebp libjpeg-turbo gosu tini \
-    # Shared libs needed by MariaDB binaries
-    libaio ncurses-libs pcre2 zstd-libs
-
-# Cherry-pick only essential MariaDB files (~47MB instead of ~210MB)
-COPY --from=mariadb-extract /usr/bin/mariadbd /usr/bin/
-COPY --from=mariadb-extract /usr/bin/mariadb /usr/bin/
-COPY --from=mariadb-extract /usr/bin/mariadb-admin /usr/bin/
-COPY --from=mariadb-extract /usr/bin/mariadb-install-db /usr/bin/
-COPY --from=mariadb-extract /usr/bin/mariadbd-safe /usr/bin/
-COPY --from=mariadb-extract /usr/bin/my_print_defaults /usr/bin/
-COPY --from=mariadb-extract /usr/bin/resolveip /usr/bin/
-COPY --from=mariadb-extract /usr/bin/aria_chk /usr/bin/
-COPY --from=mariadb-extract /usr/share/mariadb/ /usr/share/mariadb/
-COPY --from=mariadb-extract /usr/lib/mariadb/ /usr/lib/mariadb/
-# mysql symlinks used by mariadb-install-db
-RUN ln -sf mariadbd /usr/bin/mysqld && \
-    ln -sf mariadb-install-db /usr/bin/mysql_install_db && \
-    ln -sf mariadb-admin /usr/bin/mysqladmin && \
-    ln -sf mariadb /usr/bin/mysql && \
-    # mysql user needed by MariaDB
-    addgroup -S mysql && adduser -S -G mysql -H -D mysql
+# - libpng / libwebp / libturbojpeg: the shared libraries the native addons
+#   were linked against in the builder
+# - mariadb-*-core: mariadbd, mariadb-install-db, mariadb-upgrade and the
+#   mariadb client only (mariadb-server would add galera, perl, rsync, ...)
+# - tini as PID 1, gosu for the PUID/PGID switch, tzdata so TZ applies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpng16-16t64 libwebp7 libturbojpeg0 \
+    mariadb-server-core mariadb-client-core \
+    tini gosu tzdata ca-certificates \
+  && rm -rf /var/lib/apt/lists/* \
+  # The core packages do not create the account mariadbd runs as
+  && (getent group mysql || groupadd --system mysql) \
+  && (getent passwd mysql || useradd --system --gid mysql --no-create-home \
+        --home-dir /nonexistent --shell /usr/sbin/nologin mysql)
 
 WORKDIR /app
 
@@ -134,6 +128,8 @@ COPY --from=builder /build/prebuilds/ ./prebuilds/
 COPY --from=builder /build/generated/ ./generated/
 COPY --from=builder /build/node_modules/ ./node_modules/
 COPY --from=builder /build/prisma/ ./prisma/
+# Read-only, outside /config, so an image update also updates the tag DB
+COPY --from=builder /build/database/prompts.db ./resources/prompts.db
 
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
@@ -142,17 +138,19 @@ ENV KONOMI_PORT=3000
 ENV KONOMI_HOST=0.0.0.0
 ENV KONOMI_DATA_ROOT=/images
 ENV KONOMI_USER_DATA=/config
+ENV KONOMI_PROMPTS_DB_PATH=/app/resources/prompts.db
 ENV DATABASE_URL=mysql://konomi:konomi@127.0.0.1:3306/konomi
 # PUID/PGID intentionally have no defaults — entrypoint.sh requires the
 # operator to set them so the container can read bind-mounted volumes.
-ENV PUID=0
-ENV PGID=0
 ENV TZ=Asia/Seoul
 
 RUN mkdir -p /images /config
 
 EXPOSE 3000
 VOLUME ["/images", "/config"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD bun -e "fetch('http://127.0.0.1:' + (process.env.KONOMI_PORT || 3000) + '/api/folders').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
 
 ENTRYPOINT ["tini", "--", "/entrypoint.sh"]
 CMD ["bun", "src/server/index.ts"]
