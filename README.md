@@ -31,6 +31,29 @@ Konomi is an Electron desktop app that scans user-selected folders, extracts ima
 
 Download the installer for your platform from the [Releases](https://github.com/blackwaterbread/Konomi/releases) page and install it.
 
+## Docker (self-hosted web version)
+
+Konomi also runs as a web app on a NAS or home server: [blackwaterbread/konomi](https://hub.docker.com/r/blackwaterbread/konomi) (amd64, arm64). MariaDB is built into the image, so nothing else is needed.
+
+```bash
+docker run -d --name konomi --stop-timeout 30 -p 3000:3000 \
+  -v /path/to/your/images:/images \
+  -v konomi_data:/config \
+  -e PUID=1000 -e PGID=1000 \
+  blackwaterbread/konomi:latest
+```
+
+Then open `http://<host>:3000`.
+
+* `PUID` / `PGID` (required): the host user and group that own your image folders (`id` on Linux; on Synology usually `PGID=100`). The container does not start without them.
+* `/images`: every directory directly under it becomes a folder, including volumes mounted while the container runs (picked up within 60 seconds). To add several, mount each one: `-v /mnt/photos:/images/photos -v /mnt/art:/images/art`.
+* `/config`: the database and thumbnail cache. Use a named volume.
+* A read-only mount (`:ro`) is enough for browsing, but deleting images, cleaning up duplicates and saving NovelAI generations need write access.
+* Folders are never removed automatically, so a NAS share that is briefly unavailable does not lose favorites or categories. To remove a folder, remove its volume mount, then delete the folder from the sidebar's right-click menu.
+* There is no login. Keep it on a trusted network, or put it behind a reverse proxy that requires authentication.
+
+To build the image yourself, use the `docker-compose.yml` in this repository.
+
 ## License
 
 This project is licensed under the [BSD 2-Clause License](https://github.com/blackwaterbread/Konomi/blob/main/LICENSE).

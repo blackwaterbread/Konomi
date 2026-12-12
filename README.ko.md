@@ -31,6 +31,29 @@ Konomi는 사용자가 지정한 폴더를 스캔해서 메타데이터를 기�
 
 [Release](https://github.com/blackwaterbread/Konomi/releases) 탭에서 본인 환경에 맞는 설치파일 다운로드 후 설치
 
+## Docker (셀프 호스팅 웹 버전)
+
+NAS나 홈 서버에서 웹 앱으로도 실행할 수 있습니다: [blackwaterbread/konomi](https://hub.docker.com/r/blackwaterbread/konomi) (amd64, arm64). 이미지에 MariaDB가 들어 있어서 따로 준비할 것이 없습니다.
+
+```bash
+docker run -d --name konomi --stop-timeout 30 -p 3000:3000 \
+  -v /path/to/your/images:/images \
+  -v konomi_data:/config \
+  -e PUID=1000 -e PGID=1000 \
+  blackwaterbread/konomi:latest
+```
+
+실행 후 `http://<호스트>:3000`으로 접속합니다.
+
+* `PUID` / `PGID` (필수): 이미지 폴더를 소유한 호스트 사용자·그룹 ID (Linux에서는 `id`로 확인, Synology는 보통 `PGID=100`). 지정하지 않으면 컨테이너가 시작되지 않습니다.
+* `/images`: 바로 아래의 디렉터리가 각각 폴더로 등록됩니다. 실행 중에 새로 마운트한 볼륨도 60초 안에 등록됩니다. 여러 개를 쓰려면 각각 마운트하세요: `-v /mnt/photos:/images/photos -v /mnt/art:/images/art`.
+* `/config`: 데이터베이스와 썸네일 캐시. named volume을 쓰세요.
+* 읽기 전용(`:ro`)으로 마운트해도 둘러보기는 되지만, 이미지 삭제·중복 정리·NovelAI 생성 결과 저장에는 쓰기 권한이 필요합니다.
+* 폴더는 자동으로 삭제되지 않으므로, NAS 공유가 잠깐 끊겨도 즐겨찾기와 카테고리가 사라지지 않습니다. 폴더를 없애려면 볼륨 마운트를 제거한 뒤 사이드바에서 폴더를 우클릭해 삭제하세요.
+* 로그인 기능이 없습니다. 신뢰할 수 있는 네트워크 안에서만 쓰거나, 인증을 거는 리버스 프록시 뒤에 두세요.
+
+이미지를 직접 빌드하려면 저장소의 `docker-compose.yml`을 쓰면 됩니다.
+
 ## 라이선스
 
 이 프로젝트는 [BSD 2-Clause License](https://github.com/blackwaterbread/Konomi/blob/main/LICENSE)를 따릅니다.
