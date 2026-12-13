@@ -13,6 +13,7 @@ import { registerCategoryRoutes } from "./routes/category";
 import { registerPromptRoutes } from "./routes/prompt";
 import { registerNaiRoutes } from "./routes/nai";
 import { registerImageFileRoutes } from "./routes/image-file";
+import { registerAppInfoRoutes } from "./routes/app-info";
 import { createLogger } from "@core/lib/logger";
 import {
   setDBProvider,
@@ -127,6 +128,7 @@ async function main() {
   registerPromptRoutes(app, services);
   registerNaiRoutes(app, services);
   registerImageFileRoutes(app);
+  registerAppInfoRoutes(app, { database: dbMode });
 
   // ── SPA static files ─────────────────────
   // SPA fallback: non-API routes → index.html

@@ -431,6 +431,26 @@ freely, subject to the following restrictions:
 Jean-loup Gailly        Mark Adler
 jloup@gzip.org          madler@alumni.caltech.edu`;
 
+function formatEnvironment(appInfo: AppInfo | null): string {
+  const app = `${appInfo?.appName ?? "Konomi"} v${appInfo?.appVersion ?? "-"}`;
+  if (window.appInfo.isElectron) {
+    return `${app} · Electron ${appInfo?.electronVersion ?? "-"} · Node ${appInfo?.nodeVersion ?? "-"} · Chrome ${appInfo?.chromeVersion ?? "-"} · Platform ${appInfo ? `${appInfo.platform} (${appInfo.arch})` : "-"}`;
+  }
+  // Web build: the server's environment; the browser's own has no bearing on
+  // the library. Parts the server did not report are left out.
+  const parts = [app];
+  if (appInfo?.serverRuntime) parts.push(`Server ${appInfo.serverRuntime}`);
+  if (appInfo?.platform) {
+    parts.push(
+      `Platform ${appInfo.platform}${appInfo.arch ? ` (${appInfo.arch})` : ""}`,
+    );
+  }
+  if (appInfo?.database) {
+    parts.push(`DB ${appInfo.database === "sqlite" ? "SQLite" : "MariaDB"}`);
+  }
+  return parts.join(" · ");
+}
+
 export function AppInfoDialog({
   open,
   onOpenChange,
@@ -573,7 +593,7 @@ export function AppInfoDialog({
               </div>
             ) : (
               <p className="mt-2 overflow-x-auto whitespace-nowrap font-mono text-sm text-foreground">
-                {`${appInfo?.appName ?? "Konomi"} v${appInfo?.appVersion ?? "-"} · Electron ${appInfo?.electronVersion ?? "-"} · Node ${appInfo?.nodeVersion ?? "-"} · Chrome ${appInfo?.chromeVersion ?? "-"} · Platform ${appInfo ? `${appInfo.platform} (${appInfo.arch})` : "-"}`}
+                {formatEnvironment(appInfo)}
               </p>
             )}
           </section>

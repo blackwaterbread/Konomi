@@ -264,9 +264,17 @@ export type GenerateParams = {
 export type AppInfo = {
   appName: string;
   appVersion: string;
+  /** Electron only; empty in the web build. */
   electronVersion: string;
+  /** Electron only; empty in the web build. */
   chromeVersion: string;
+  /** Electron only; empty in the web build. */
   nodeVersion: string;
+  /** The machine running the backend (the server's, in the web build). */
   platform: string;
   arch: string;
+  /** Web build only: the server's runtime, e.g. "Bun 1.4.5". */
+  serverRuntime?: string;
+  /** Web build only: the server's database. */
+  database?: "sqlite" | "mariadb";
 };

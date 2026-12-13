@@ -215,15 +215,27 @@ export function createBrowserApi(): KonomiApi {
     appInfo: {
       isElectron: false,
       isDevMode: async () => import.meta.env.DEV,
-      get: async () => ({
-        appName: "Konomi Web",
-        appVersion: __APP_VERSION__,
-        electronVersion: "",
-        chromeVersion: "",
-        nodeVersion: "",
-        platform: navigator.platform,
-        arch: "",
-      }),
+      get: async () => {
+        // The server's environment, not this browser's. If the request
+        // fails, the dialog shows the version alone.
+        const server = await rpc<{
+          runtime: string;
+          platform: string;
+          arch: string;
+          database: "sqlite" | "mariadb";
+        }>("/api/app-info").catch(() => null);
+        return {
+          appName: "Konomi Web",
+          appVersion: __APP_VERSION__,
+          electronVersion: "",
+          chromeVersion: "",
+          nodeVersion: "",
+          platform: server?.platform ?? "",
+          arch: server?.arch ?? "",
+          serverRuntime: server?.runtime,
+          database: server?.database,
+        };
+      },
       getLocale: async () => navigator.language,
       getDbFileSize: async () => null,
       getPromptsDbSchemaVersion: async () => null,
