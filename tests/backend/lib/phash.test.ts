@@ -37,6 +37,20 @@ vi.mock("worker_threads", () => {
   };
 });
 
+// The fake Worker above only speaks the pHash pool's protocol, and vitest
+// cannot start the TypeScript similarity worker; compute the pairs on this
+// thread instead (tests/server-bun covers the real worker).
+vi.mock("@core/lib/similarity-pairs", async () => {
+  const { computeAllPairs } = await vi.importActual<
+    typeof import("@core/lib/konomi-image")
+  >("@core/lib/konomi-image");
+  return {
+    computeAllPairsOffThread: async (
+      input: Parameters<typeof computeAllPairs>[0],
+    ) => computeAllPairs(input),
+  };
+});
+
 let ctx: IsolatedDbTestContext;
 
 function tokens(values: string[]): string {

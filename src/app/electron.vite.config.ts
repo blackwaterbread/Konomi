@@ -65,6 +65,7 @@ export default defineConfig({
           index: resolve("src/app/main/index.ts"),
           "nai.worker": resolve("src/core/lib/nai.worker.ts"),
           "phash.worker": resolve("src/core/lib/phash.worker.ts"),
+          "similarity.worker": resolve("src/core/lib/similarity.worker.ts"),
           "bench-scan-worker": resolve("src/app/main/lib/bench-scan-worker.ts"),
           utility: resolve("src/app/main/utility.ts"),
         },

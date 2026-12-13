@@ -2,7 +2,8 @@ import path from "path";
 import { getDB, getRawDB, getDialect, insertIgnore } from "./db";
 import { withConcurrency, type CancelToken } from "@core/lib/scanner";
 import { WorkerPool, defaultPoolSize } from "@core/lib/worker-pool";
-import { computeAllPairs, type AllPairsInput, type AllPairsResult } from "@core/lib/konomi-image";
+import type { AllPairsInput, AllPairsResult } from "@core/lib/konomi-image";
+import { computeAllPairsOffThread } from "@core/lib/similarity-pairs";
 import {
   type SimilarityImage,
   type SimilarityCacheRow,
@@ -494,7 +495,8 @@ export async function refreshSimilarityCacheForImageIds(
       }
       nativeInput.targetIndices = new Uint32Array(indices);
     }
-    const nativeResult = computeAllPairs(nativeInput);
+    const nativeResult = await computeAllPairsOffThread(nativeInput, signal);
+    if (signal?.cancelled) return;
     if (nativeResult !== null) {
       await upsertSimilarityCacheFromArrays(nativeResult, onProgress, signal);
       if (signal?.cancelled) return;
