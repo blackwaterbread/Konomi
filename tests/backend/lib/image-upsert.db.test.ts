@@ -82,7 +82,9 @@ describe("bulk image upserts", () => {
     expect(sql).not.toContain(input[0].prompt);
     expect(parameters).toContain(input[0].prompt);
     expect(parameters).toContain(input[0].fileModifiedAt);
-    expect(sql).not.toMatch(/isFavorite|pHash|createdAt/);
+    expect(sql).not.toMatch(/isFavorite|pHash/);
+    // Written on insert only: an update must keep the row's createdAt.
+    expect(sql.split("ON DUPLICATE KEY UPDATE")[1]).not.toMatch(/createdAt/);
     expect(query.mock.calls[0].slice(1)).toEqual([
       0,
       input[0].path,
@@ -154,6 +156,29 @@ describe("bulk image upserts", () => {
     expect(await db.imageCategory.findMany()).toEqual([
       { imageId: before.id, categoryId: category.id },
     ]);
+  });
+
+  it("writes createdAt in UTC so raw queries read the same instant as the client", async () => {
+    const { db, repo, row } = await setup();
+    const { getRawDB } = await import("@core/lib/db");
+    const startedAt = Date.now();
+    const [saved] = await repo.upsertBatch([row(1)]);
+    const finishedAt = Date.now();
+
+    const stored = getRawDB()
+      .prepare('SELECT "createdAt" FROM "Image" WHERE "id" = ?')
+      .get(saved.id) as { createdAt: string };
+    expect(stored.createdAt).toMatch(
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}\+00:00$/,
+    );
+    const typed = await db.image.findUniqueOrThrow({ where: { id: saved.id } });
+    const [raw] = (await db.$queryRawUnsafe(
+      'SELECT "createdAt" FROM "Image" WHERE "id" = ?',
+      saved.id,
+    )) as Array<{ createdAt: Date }>;
+    expect(raw.createdAt.getTime()).toBe(typed.createdAt.getTime());
+    expect(typed.createdAt.getTime()).toBeGreaterThanOrEqual(startedAt - 1);
+    expect(typed.createdAt.getTime()).toBeLessThanOrEqual(finishedAt + 1);
   });
 
   it("rolls back earlier chunks when a later foreign key fails", async () => {

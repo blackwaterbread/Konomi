@@ -107,10 +107,11 @@ export async function collectRawShapes(db: PrismaClient, raw: RawSqliteDb) {
 }
 
 /**
- * A DateTime column filled by SQLite's CURRENT_TIMESTAMP (the scan's raw
- * upsert leaves `Image.createdAt` to the column default) holds
- * "YYYY-MM-DD HH:MM:SS" in UTC with no zone marker. Read back through the
- * typed client and through `$queryRawUnsafe`.
+ * A DateTime column filled by SQLite's CURRENT_TIMESTAMP holds
+ * "YYYY-MM-DD HH:MM:SS" in UTC with no zone marker — what `Image.createdAt`
+ * got from the scan's raw upsert until it wrote the value itself (the
+ * normalize_image_created_at migration rewrites the old rows). Read back
+ * through the typed client and through `$queryRawUnsafe`.
  */
 const ZONELESS_TIMESTAMP = "2026-01-02 03:04:05";
 
@@ -118,8 +119,9 @@ const ZONELESS_TIMESTAMP = "2026-01-02 03:04:05";
  * Both drivers hand the stored text through unchanged. The typed client reads
  * it as UTC; a raw query result is parsed like `new Date(text)`, i.e. as
  * local time — off by the zone offset outside UTC, on Electron and the
- * server alike. That is a pre-existing quirk, not a driver difference; this
- * pins that the two drivers agree on it.
+ * server alike, which is why the app must not leave zone-less timestamps in
+ * columns it reads raw. Not a driver difference; this pins that the two
+ * drivers agree on it.
  */
 export function expectedTimestampReads() {
   return {

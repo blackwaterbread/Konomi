@@ -81,7 +81,7 @@ const IMAGE_UPSERT_FIELDS = {
 const IMAGE_UPSERT_COLUMNS = Object.keys(IMAGE_UPSERT_FIELDS) as Array<
   keyof ImageUpsertData
 >;
-const UPSERT_CHUNK_SIZE = 32; // 672 parameters, below SQLite's legacy 999 limit.
+const UPSERT_CHUNK_SIZE = 32; // 704 parameters, below SQLite's legacy 999 limit.
 // Enough to push each written row and tell it new from updated; the caller
 // already holds every column it wrote.
 type ImageUpsertResult = Pick<ImageEntity, "id" | "path" | "folderId">;
@@ -608,9 +608,16 @@ export function createPrismaImageRepo(
       if (rows.length === 0) return [];
       const db = write();
       const mysql = getDialect() === "mysql";
-      const columns = IMAGE_UPSERT_COLUMNS.map((key) => `\`${key}\``).join(
-        ", ",
-      );
+      // createdAt is written here, not left to the column default, and only
+      // on insert (it is not in `updates`). The default is the database's
+      // CURRENT_TIMESTAMP: zone-less text on SQLite, which raw query results
+      // read as local time, and the session time zone on MariaDB, which the
+      // adapter reads back as UTC. A bound Date is stored in UTC like every
+      // other DateTime the client writes.
+      const createdAt = new Date();
+      const columns = [...IMAGE_UPSERT_COLUMNS, "createdAt"]
+        .map((key) => `\`${key}\``)
+        .join(", ");
       const updates = IMAGE_UPSERT_COLUMNS.filter((key) => key !== "path")
         .map(
           (key) =>
@@ -620,7 +627,7 @@ export function createPrismaImageRepo(
       const conflict = mysql
         ? "ON DUPLICATE KEY UPDATE"
         : "ON CONFLICT (`path`) DO UPDATE SET";
-      const placeholders = `(${IMAGE_UPSERT_COLUMNS.map(() => "?").join(", ")})`;
+      const placeholders = `(${IMAGE_UPSERT_COLUMNS.map(() => "?").join(", ")}, ?)`;
       // Keep all chunks atomic, and read through the transaction writer so a
       // separate WAL reader cannot return the pre-upsert snapshot.
       const results = (await db.$transaction(
@@ -634,9 +641,10 @@ export function createPrismaImageRepo(
             const chunk = rows.slice(offset, offset + UPSERT_CHUNK_SIZE);
             await tx.$executeRawUnsafe(
               `INSERT INTO \`Image\` (${columns}) VALUES ${chunk.map(() => placeholders).join(", ")} ${conflict} ${updates}`,
-              ...chunk.flatMap((row) =>
-                IMAGE_UPSERT_COLUMNS.map((key) => row[key]),
-              ),
+              ...chunk.flatMap((row) => [
+                ...IMAGE_UPSERT_COLUMNS.map((key) => row[key]),
+                createdAt,
+              ]),
             );
             const saved = await tx.image.findMany({
               where: { path: { in: chunk.map((row) => row.path) } },
