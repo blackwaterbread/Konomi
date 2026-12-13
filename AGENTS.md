@@ -478,7 +478,7 @@ Considered and not adopted:
 - Active filters highlighted blue; passed to `ImageListQuery` as `resolutionFilters`, `modelFilters`, `seedFilters`, and `excludeTags`
 
 ## App Info Dialog
-- `window.appInfo.get()` → `AppInfo { appName, appVersion, electronVersion, chromeVersion, nodeVersion, platform, arch }`
+- `window.appInfo.get()` → `AppInfo { appName, appVersion, electronVersion, chromeVersion, nodeVersion, platform, arch, serverRuntime?, database? }`. In the web build `browser-api` fills `platform` / `arch` / `serverRuntime` / `database` from the server's `GET /api/app-info` (the browser's own `navigator.platform` says nothing about the library) and leaves the Electron fields empty; the dialog's environment line is `… · Electron · Node · Chrome · Platform` on Electron and `… · Server Bun x · Platform linux (x64) · DB SQLite` on the web, leaving out parts the server did not report
 - `window.appInfo.getDbFileSize()` → `Promise<number | null>` — returns konomi.db file size in bytes
 - `window.appInfo.getLocale()` → system UI language string (used to resolve `system` i18n language)
 - `window.appInfo.getPromptsDbSchemaVersion()` → prompt-tag DB schema version (displayed in settings)
@@ -561,6 +561,7 @@ Considered and not adopted:
 - `src/server/routes/category.ts` — category CRUD, image-category association
 - `src/server/routes/prompt.ts` — prompt builder category/group/token CRUD, tag suggestions
 - `src/server/routes/nai.ts` — NAI API key validation, config, image generation
+- `src/server/routes/app-info.ts` — `GET /api/app-info`: the server's runtime (`Bun x.y.z`), `process.platform` / `process.arch` and DB mode, for the web App Info dialog
 
 ### Docker Volume–Based Folder Management
 - `KONOMI_DATA_ROOT` (default `/images`) — the single directory where image folders must live
