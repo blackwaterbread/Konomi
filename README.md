@@ -33,7 +33,7 @@ Download the installer for your platform from the [Releases](https://github.com/
 
 ## Docker (self-hosted web version)
 
-Konomi also runs as a web app on a NAS or home server: [blackwaterbread/konomi](https://hub.docker.com/r/blackwaterbread/konomi) (amd64, arm64). MariaDB is built into the image, so nothing else is needed.
+Konomi also runs as a web app on a NAS or home server: [blackwaterbread/konomi](https://hub.docker.com/r/blackwaterbread/konomi) (amd64, arm64). The library is stored in `/config`, so nothing else is needed.
 
 ```bash
 docker run -d --name konomi --stop-timeout 30 -p 3000:3000 \
@@ -47,7 +47,8 @@ Then open `http://<host>:3000`.
 
 * `PUID` / `PGID` (required): the host user and group that own your image folders (`id` on Linux; on Synology usually `PGID=100`). The container does not start without them.
 * `/images`: every directory directly under it becomes a folder, including volumes mounted while the container runs (picked up within 60 seconds). To add several, mount each one: `-v /mnt/photos:/images/photos -v /mnt/art:/images/art`.
-* `/config`: the database and thumbnail cache. Use a named volume.
+* `/config`: the database and thumbnail cache. Use a named volume or a folder on a local disk, not an NFS/SMB share (SQLite cannot lock files reliably there).
+* Database: a new install uses SQLite. A `/config` created by an earlier version keeps using its built-in MariaDB, with nothing to change. `KONOMI_DB` (below) chooses explicitly; switching starts with an empty library, since there is no migration between the two.
 * A read-only mount (`:ro`) is enough for browsing, but deleting images, cleaning up duplicates and saving NovelAI generations need write access.
 * Folders are never removed automatically, so a NAS share that is briefly unavailable does not lose favorites or categories. To remove a folder, remove its volume mount, then delete the folder from the sidebar's right-click menu.
 * There is no login. Keep it on a trusted network, or put it behind a reverse proxy that requires authentication.
@@ -61,8 +62,9 @@ Settings (environment variables; Synology Container Manager lists them in the co
 | `UMASK` | `022` | Permission mask for files Konomi creates (thumbnails, NovelAI images); `002` makes them group-writable |
 | `KONOMI_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `KONOMI_WORKER_THREADS` | (auto, 4–8) | Threads that read metadata and compute image hashes. Lower it (e.g. `2`) on a NAS with few cores or little memory |
-| `KONOMI_DB_BUFFER_POOL_SIZE` | `128M` | Memory for the built-in MariaDB, e.g. `256M` or `1G` for a large library |
-| `KONOMI_EMBEDDED_DB` | `true` | `false` to use your own MariaDB/MySQL through `DATABASE_URL` (`mysql://user:password@host:3306/konomi`); that user must be able to create the database, or create it beforehand |
+| `KONOMI_DB` | `auto` | `auto`: SQLite for a new `/config`, the built-in MariaDB for one that already holds MariaDB data. `sqlite`, `mariadb` (built-in) or `external` (your own server, see `DATABASE_URL`) choose explicitly. If `/config` holds both, `auto` refuses to start and asks you to choose. The library you switch away from stays in `/config` untouched |
+| `DATABASE_URL` | (built-in MariaDB) | With `KONOMI_DB=external`: `mysql://user:password@host:3306/konomi` for your own MariaDB/MySQL; that user must be able to create the database, or create it beforehand |
+| `KONOMI_DB_BUFFER_POOL_SIZE` | `128M` | Memory for the built-in MariaDB (only when it runs), e.g. `256M` or `1G` for a large library |
 | `KONOMI_PORT` | `3000` | Port inside the container. To use another port on the host, change the port mapping (`-p 8080:3000`) instead |
 
 To build the image yourself, use the `docker-compose.yml` in this repository.

@@ -2,6 +2,7 @@
 set -e
 
 KONOMI_DB_DATA="/config/mysql"
+SQLITE_DB="/config/konomi.db"
 SOCKET="/run/mysqld/mysqld.sock"
 MARIADB_PID=""
 APP_PID=""
@@ -39,22 +40,84 @@ case "$UMASK" in
     echo "ERROR: UMASK must be an octal number such as 022 or 002, got: $UMASK" >&2
     exit 1 ;;
 esac
-# KONOMI_DB_BUFFER_POOL_SIZE: InnoDB buffer pool of the built-in MariaDB.
+# KONOMI_DB_BUFFER_POOL_SIZE: InnoDB buffer pool of the built-in MariaDB
+# (validated even when the built-in MariaDB is not started).
 KONOMI_DB_BUFFER_POOL_SIZE="${KONOMI_DB_BUFFER_POOL_SIZE:-128M}"
 case "$KONOMI_DB_BUFFER_POOL_SIZE" in
   "" | [!0-9]* | *[!0-9KMGkmg]*)
     echo "ERROR: KONOMI_DB_BUFFER_POOL_SIZE must look like 128M or 1G, got: $KONOMI_DB_BUFFER_POOL_SIZE" >&2
     exit 1 ;;
 esac
-# KONOMI_EMBEDDED_DB=false: use DATABASE_URL's server and do not start the
-# built-in MariaDB at all.
-case "${KONOMI_EMBEDDED_DB:-true}" in
-  true | 1 | yes) EMBEDDED_DB=1 ;;
-  false | 0 | no) EMBEDDED_DB="" ;;
+
+# ── Database ─────────────────────────────────────────────────
+# KONOMI_DB picks the database:
+#   auto     (default) decided from what /config already holds, see below
+#   sqlite   /config/konomi.db; no MariaDB process
+#   mariadb  the built-in MariaDB, data in /config/mysql
+#   external the MariaDB/MySQL server in DATABASE_URL; the built-in one is not
+#            started
+# auto: a SQLite library → sqlite, built-in MariaDB data (mysql/mysql, the
+# same marker as the data-directory initialization below) → mariadb, nothing →
+# sqlite (new install), both → refuse to start: picking one would silently
+# bring up the other library.
+[ -f "$SQLITE_DB" ] && HAS_SQLITE=1 || HAS_SQLITE=""
+[ -d "$KONOMI_DB_DATA/mysql" ] && HAS_MARIADB=1 || HAS_MARIADB=""
+case "${KONOMI_DB:-auto}" in
+  auto)
+    if [ -n "$HAS_SQLITE" ] && [ -n "$HAS_MARIADB" ]; then
+      echo "ERROR: /config holds both a SQLite library ($SQLITE_DB) and MariaDB data ($KONOMI_DB_DATA)." >&2
+      echo "       Set KONOMI_DB=sqlite or KONOMI_DB=mariadb to choose which library to use; the other is left untouched." >&2
+      exit 1
+    elif [ -n "$HAS_MARIADB" ]; then
+      DB_MODE=mariadb
+      echo "Database: built-in MariaDB (KONOMI_DB=auto, existing data in $KONOMI_DB_DATA)"
+    else
+      DB_MODE=sqlite
+      echo "Database: SQLite (KONOMI_DB=auto, $SQLITE_DB)"
+    fi
+    ;;
+  sqlite)
+    DB_MODE=sqlite
+    echo "Database: SQLite ($SQLITE_DB)"
+    if [ -n "$HAS_MARIADB" ]; then
+      echo "WARNING: KONOMI_DB=sqlite: the MariaDB data in $KONOMI_DB_DATA is not used (left untouched)." >&2
+      [ -n "$HAS_SQLITE" ] || echo "         The SQLite library starts empty." >&2
+    fi
+    ;;
+  mariadb)
+    DB_MODE=mariadb
+    echo "Database: built-in MariaDB ($KONOMI_DB_DATA)"
+    if [ -n "$HAS_SQLITE" ]; then
+      echo "WARNING: KONOMI_DB=mariadb: the SQLite library $SQLITE_DB is not used (left untouched)." >&2
+      [ -n "$HAS_MARIADB" ] || echo "         The MariaDB library starts empty." >&2
+    fi
+    ;;
+  external)
+    DB_MODE=external
+    echo "Database: external server in DATABASE_URL; the built-in MariaDB is not started"
+    if [ -n "$HAS_SQLITE" ] || [ -n "$HAS_MARIADB" ]; then
+      echo "WARNING: KONOMI_DB=external: the library already in /config is not used (left untouched)." >&2
+    fi
+    ;;
   *)
-    echo "ERROR: KONOMI_EMBEDDED_DB must be true or false, got: $KONOMI_EMBEDDED_DB" >&2
+    echo "ERROR: KONOMI_DB must be auto, sqlite, mariadb or external, got: $KONOMI_DB" >&2
     exit 1 ;;
 esac
+# The app reads the resolved value (it does not resolve auto itself).
+export KONOMI_DB="$DB_MODE"
+
+DATABASE_URL_IS_LOCAL=""
+case "$DATABASE_URL" in
+  *@127.0.0.1:* | *@127.0.0.1/* | *@localhost:* | *@localhost/*) DATABASE_URL_IS_LOCAL=1 ;;
+esac
+if [ -z "$DATABASE_URL_IS_LOCAL" ]; then
+  case "$DB_MODE" in
+    sqlite) echo "NOTE: DATABASE_URL points to another server but the database is SQLite; set KONOMI_DB=external to use that server" >&2 ;;
+    mariadb) echo "NOTE: DATABASE_URL points to another server; set KONOMI_DB=external to skip starting the built-in MariaDB" >&2 ;;
+  esac
+elif [ "$DB_MODE" = "external" ]; then
+  echo "NOTE: KONOMI_DB=external but DATABASE_URL points to this container (127.0.0.1/localhost); set it to your MariaDB/MySQL server" >&2
+fi
 
 # ── MariaDB ──────────────────────────────────────────────────
 # root authenticates over the socket (unix_socket), so no password is stored.
@@ -142,14 +205,8 @@ trap forward_signal TERM INT HUP
 
 # ── Main ─────────────────────────────────────────────────────
 mkdir -p /config
-if [ -n "$EMBEDDED_DB" ]; then
-  case "$DATABASE_URL" in
-    *@127.0.0.1:* | *@127.0.0.1/* | *@localhost:* | *@localhost/*) ;;
-    *) echo "NOTE: DATABASE_URL points to another server; set KONOMI_EMBEDDED_DB=false to skip starting the built-in MariaDB" >&2 ;;
-  esac
+if [ "$DB_MODE" = "mariadb" ]; then
   start_mariadb
-else
-  echo "KONOMI_EMBEDDED_DB=false: using the server in DATABASE_URL; the built-in MariaDB is not started"
 fi
 
 # Stopped while MariaDB was starting: do not start the app at all.

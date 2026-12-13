@@ -35,10 +35,9 @@ ENV LIBJPEG_ROOT=/usr
 RUN node scripts/build-native.mjs
 
 # Generate Prisma clients
-# - server: MariaDB client used at runtime via setDBProvider
-# - sqlite: required because src/core/lib/db.ts statically imports the
-#   SQLite-generated PrismaClient as a value (the SQLite branch never
-#   runs in the server, but the import must still resolve at load time)
+# - server: MariaDB client, used with KONOMI_DB=mariadb / external
+# - sqlite: the client core opens with KONOMI_DB=sqlite (through the server's
+#   bun:sqlite driver); src/core/lib/db.ts also imports it statically
 RUN bun run db:generate:server && bun run db:generate
 
 # Build web frontend
@@ -51,7 +50,9 @@ RUN bun -e "const { Database } = require('bun:sqlite'); const db = new Database(
 
 # Production deps + aggressive pruning
 RUN rm -rf node_modules && bun install --frozen-lockfile --production --ignore-scripts \
-  # ── Prisma: mysql WASM only ──
+  # ── Prisma: mysql and sqlite WASM only ──
+  # (the SQLite client imports query_compiler_fast_bg.sqlite.*; deleting it
+  # breaks KONOMI_DB=sqlite on the first query)
   && rm -rf node_modules/prisma \
             node_modules/@prisma/engines \
             node_modules/@prisma/studio-core \
@@ -63,7 +64,6 @@ RUN rm -rf node_modules && bun install --frozen-lockfile --production --ignore-s
   && find node_modules/@prisma/client/runtime -name "*sqlserver*" -delete \
   && find node_modules/@prisma/client/runtime -name "*postgresql*" -delete \
   && find node_modules/@prisma/client/runtime -name "*cockroachdb*" -delete \
-  && find node_modules/@prisma/client/runtime -name "*sqlite*" -delete \
   && find node_modules/@prisma/client/runtime -name "*wasm-compiler*" -delete \
   && find node_modules/@prisma/client/runtime -name "*index-browser*" -delete \
   && rm -rf node_modules/@prisma/client/generator-build \
@@ -86,10 +86,14 @@ RUN rm -rf node_modules && bun install --frozen-lockfile --production --ignore-s
   && find node_modules -name "*.d.ts" -delete \
   && find node_modules -name "*.d.mts" -delete \
   && find node_modules -name "*.map" -delete \
+  # Bun-prebuilt files ("// @bun", e.g. prisma-adapter-bun-sqlite) load their
+  # source map on import and warn at every start once the .map is gone
+  && grep -rl --include="*.js" "^// @bun" node_modules | xargs -r sed -i '/^\/\/# sourceMappingURL=/d' \
   && find node_modules \( -name "README*" -o -name "CHANGELOG*" -o -name "LICENSE*" \) -delete \
   && find node_modules \( -name "test" -o -name "tests" -o -name "docs" -o -name ".github" \) -type d -exec rm -rf {} + 2>/dev/null \
   ; \
   # ── Stubs for packages imported by core but unused at runtime ──
+  # (core's default SQLite driver; the server swaps in bun:sqlite)
   mkdir -p node_modules/better-sqlite3 && \
   printf '{"name":"better-sqlite3","main":"index.js"}' > node_modules/better-sqlite3/package.json && \
   printf 'module.exports=function(){throw new Error("stub")}' > node_modules/better-sqlite3/index.js && \
@@ -104,7 +108,8 @@ FROM oven/bun:1-debian AS runtime
 # - libpng / libwebp / libturbojpeg: the shared libraries the native addons
 #   were linked against in the builder
 # - mariadb-*-core: mariadbd, mariadb-install-db, mariadb-upgrade and the
-#   mariadb client only (mariadb-server would add galera, perl, rsync, ...)
+#   mariadb client only (mariadb-server would add galera, perl, rsync, ...).
+#   Only started for KONOMI_DB=mariadb, or auto on a /config with MariaDB data.
 # - tini as PID 1, gosu for the PUID/PGID switch, tzdata so TZ applies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpng16-16t64 libwebp7 libturbojpeg0 \
@@ -148,14 +153,15 @@ ENV PUID="" \
     PGID=""
 # Optional (README → Docker): file mode mask for files the app creates,
 # server log level, metadata/pHash worker threads (empty = 4–8 by CPU count),
-# the built-in MariaDB's InnoDB buffer pool, and whether to start it at all
-# (false = use DATABASE_URL's server).
+# the database (auto = SQLite on a new /config, the built-in MariaDB on one
+# that already holds MariaDB data; sqlite | mariadb | external), and the
+# built-in MariaDB's InnoDB buffer pool.
 ENV TZ=Asia/Seoul \
     UMASK=022 \
     KONOMI_LOG_LEVEL=info \
     KONOMI_WORKER_THREADS="" \
-    KONOMI_DB_BUFFER_POOL_SIZE=128M \
-    KONOMI_EMBEDDED_DB=true
+    KONOMI_DB=auto \
+    KONOMI_DB_BUFFER_POOL_SIZE=128M
 
 RUN mkdir -p /images /config
 

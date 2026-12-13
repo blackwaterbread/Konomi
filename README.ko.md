@@ -33,7 +33,7 @@ Konomi는 사용자가 지정한 폴더를 스캔해서 메타데이터를 기�
 
 ## Docker (셀프 호스팅 웹 버전)
 
-NAS나 홈 서버에서 웹 앱으로도 실행할 수 있습니다: [blackwaterbread/konomi](https://hub.docker.com/r/blackwaterbread/konomi) (amd64, arm64). 이미지에 MariaDB가 들어 있어서 따로 준비할 것이 없습니다.
+NAS나 홈 서버에서 웹 앱으로도 실행할 수 있습니다: [blackwaterbread/konomi](https://hub.docker.com/r/blackwaterbread/konomi) (amd64, arm64). 라이브러리는 `/config`에 저장되므로 따로 준비할 것이 없습니다.
 
 ```bash
 docker run -d --name konomi --stop-timeout 30 -p 3000:3000 \
@@ -47,7 +47,8 @@ docker run -d --name konomi --stop-timeout 30 -p 3000:3000 \
 
 * `PUID` / `PGID` (필수): 이미지 폴더를 소유한 호스트 사용자·그룹 ID (Linux에서는 `id`로 확인, Synology는 보통 `PGID=100`). 지정하지 않으면 컨테이너가 시작되지 않습니다.
 * `/images`: 바로 아래의 디렉터리가 각각 폴더로 등록됩니다. 실행 중에 새로 마운트한 볼륨도 60초 안에 등록됩니다. 여러 개를 쓰려면 각각 마운트하세요: `-v /mnt/photos:/images/photos -v /mnt/art:/images/art`.
-* `/config`: 데이터베이스와 썸네일 캐시. named volume을 쓰세요.
+* `/config`: 데이터베이스와 썸네일 캐시. named volume이나 로컬 디스크의 폴더를 쓰세요. NFS/SMB 공유는 안 됩니다(SQLite가 파일 잠금을 제대로 쓸 수 없음).
+* 데이터베이스: 새로 설치하면 SQLite를 씁니다. 이전 버전에서 만든 `/config`는 아무것도 바꾸지 않아도 내장 MariaDB를 계속 씁니다. `KONOMI_DB`(아래)로 직접 고를 수 있지만, 둘 사이에 데이터 이전 기능이 없어서 바꾸면 빈 라이브러리로 시작합니다.
 * 읽기 전용(`:ro`)으로 마운트해도 둘러보기는 되지만, 이미지 삭제·중복 정리·NovelAI 생성 결과 저장에는 쓰기 권한이 필요합니다.
 * 폴더는 자동으로 삭제되지 않으므로, NAS 공유가 잠깐 끊겨도 즐겨찾기와 카테고리가 사라지지 않습니다. 폴더를 없애려면 볼륨 마운트를 제거한 뒤 사이드바에서 폴더를 우클릭해 삭제하세요.
 * 로그인 기능이 없습니다. 신뢰할 수 있는 네트워크 안에서만 쓰거나, 인증을 거는 리버스 프록시 뒤에 두세요.
@@ -61,8 +62,9 @@ docker run -d --name konomi --stop-timeout 30 -p 3000:3000 \
 | `UMASK` | `022` | Konomi가 만드는 파일(썸네일, NovelAI 생성 이미지)의 권한 마스크. `002`면 그룹도 쓸 수 있습니다 |
 | `KONOMI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `KONOMI_WORKER_THREADS` | (자동, 4–8) | 메타데이터 읽기·이미지 해시 계산 스레드 수. 코어가 적거나 메모리가 작은 NAS에서는 낮추세요(예: `2`) |
-| `KONOMI_DB_BUFFER_POOL_SIZE` | `128M` | 내장 MariaDB 메모리. 라이브러리가 크면 `256M`, `1G` 등으로 |
-| `KONOMI_EMBEDDED_DB` | `true` | `false`로 하면 내장 MariaDB 대신 `DATABASE_URL`(`mysql://user:password@host:3306/konomi`)의 MariaDB/MySQL을 씁니다. 그 사용자에게 DB 생성 권한이 있거나 DB를 미리 만들어 둬야 합니다 |
+| `KONOMI_DB` | `auto` | `auto`: 새 `/config`면 SQLite, MariaDB 데이터가 이미 있는 `/config`면 내장 MariaDB. `sqlite`, `mariadb`(내장), `external`(직접 운영하는 서버, `DATABASE_URL` 참고)로 직접 고를 수 있습니다. `/config`에 둘 다 있으면 `auto`는 시작하지 않고 고르라고 안내합니다. 바꾸기 전의 라이브러리는 `/config`에 그대로 남습니다 |
+| `DATABASE_URL` | (내장 MariaDB) | `KONOMI_DB=external`일 때 직접 운영하는 MariaDB/MySQL 주소: `mysql://user:password@host:3306/konomi`. 그 사용자에게 DB 생성 권한이 있거나 DB를 미리 만들어 둬야 합니다 |
+| `KONOMI_DB_BUFFER_POOL_SIZE` | `128M` | 내장 MariaDB 메모리(내장 MariaDB가 돌 때만). 라이브러리가 크면 `256M`, `1G` 등으로 |
 | `KONOMI_PORT` | `3000` | 컨테이너 안쪽 포트. 호스트 포트를 바꾸려면 이 값 대신 포트 매핑(`-p 8080:3000`)을 바꾸세요 |
 
 이미지를 직접 빌드하려면 저장소의 `docker-compose.yml`을 쓰면 됩니다.
