@@ -1,7 +1,12 @@
 import { createConnection } from "mariadb";
 import { PrismaMariaDb } from "@prisma/adapter-mariadb";
 import { PrismaClient } from "../../generated/prisma-server/client";
+import {
+  getDB as getCoreDB,
+  disconnectDB as disconnectCoreDB,
+} from "@core/lib/db";
 import { createLogger } from "@core/lib/logger";
+import type { DbMode } from "./lib/db-mode";
 
 const log = createLogger("web/db");
 
@@ -10,9 +15,22 @@ const log = createLogger("web/db");
 process.env.DATABASE_URL ??= "mysql://root:mariadb@127.0.0.1:3306/konomi";
 const DATABASE_URL = process.env.DATABASE_URL;
 
+let mode: DbMode = "mariadb";
 let client: PrismaClient | null = null;
 
+/** Set once by index.ts before any service touches the DB. */
+export function setDbMode(next: DbMode): void {
+  mode = next;
+}
+
+/**
+ * In SQLite mode this is core's writer client (core owns the file, the
+ * reader and the WAL checkpoint). Its generated type differs from the MariaDB
+ * client's, but every caller hands it to core repos, which are typed against
+ * core's client — so it is passed through under this signature.
+ */
 export function getDB(): PrismaClient {
+  if (mode === "sqlite") return getCoreDB() as unknown as PrismaClient;
   if (!client) {
     const adapter = new PrismaMariaDb(DATABASE_URL);
     client = new PrismaClient({ adapter });
@@ -21,6 +39,10 @@ export function getDB(): PrismaClient {
 }
 
 export async function disconnectDB(): Promise<void> {
+  if (mode === "sqlite") {
+    await disconnectCoreDB();
+    return;
+  }
   if (!client) return;
   await client.$disconnect();
   client = null;

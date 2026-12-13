@@ -9,6 +9,7 @@
     "@prisma/adapter-mariadb": "^7.7.0",
     "fastify": "^5.8.5",
     "mariadb": "^3.5.2",
-    "novelai-sdk-unofficial": "^1.1.4"
+    "novelai-sdk-unofficial": "^1.1.4",
+    "prisma-adapter-bun-sqlite": "0.8.0"
   }
 }

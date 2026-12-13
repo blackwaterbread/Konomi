@@ -14,28 +14,56 @@ import { registerPromptRoutes } from "./routes/prompt";
 import { registerNaiRoutes } from "./routes/nai";
 import { registerImageFileRoutes } from "./routes/image-file";
 import { createLogger } from "@core/lib/logger";
-import { setDBProvider, runMigrations } from "@core/lib/db";
+import {
+  setDBProvider,
+  setSqliteDriver,
+  runMigrations,
+  dbReady,
+} from "@core/lib/db";
 import { naiPool } from "@core/lib/image-infra";
 import { pHashPool } from "@core/lib/phash";
 import { defaultPoolSize } from "@core/lib/worker-pool";
-import { getDB, ensureDatabase, disconnectDB } from "./db";
+import { getDB, ensureDatabase, disconnectDB, setDbMode } from "./db";
+import { resolveDbMode, describeDatabase, type DbMode } from "./lib/db-mode";
+import { bunSqliteDriver } from "./lib/bun-sqlite-driver";
 
-// Dev defaults — Electron app sets these via bridge env vars
+const log = createLogger("web/server");
+
+let dbMode: DbMode;
+try {
+  dbMode = resolveDbMode(process.env.KONOMI_DB);
+} catch (err) {
+  log.error((err as Error).message);
+  process.exit(1);
+}
+
+// Dev defaults — the Docker image sets KONOMI_USER_DATA and
+// KONOMI_PROMPTS_DB_PATH itself. Dev data lives in database/server so it does
+// not collide with the Prisma CLI's database/konomi.db.
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
-process.env.KONOMI_USER_DATA ??= path.join(repoRoot, "database");
+process.env.KONOMI_USER_DATA ??= path.join(repoRoot, "database", "server");
+process.env.KONOMI_PROMPTS_DB_PATH ??= path.join(
+  repoRoot,
+  "database",
+  "prompts.db",
+);
 process.env.KONOMI_MIGRATIONS_PATH ??= path.join(
   repoRoot,
   "prisma",
   "migrations",
-  "mariadb",
+  dbMode === "sqlite" ? "sqlite" : "mariadb",
 );
 process.env.KONOMI_PREBUILDS_PATH ??= path.join(repoRoot, "prebuilds");
 
-// Inject MySQL PrismaClient into core modules
-setDBProvider(getDB as any, "mysql");
-
-const log = createLogger("web/server");
+// Before createServices: core must know which database it talks to.
+setDbMode(dbMode);
+if (dbMode === "sqlite") {
+  setSqliteDriver(bunSqliteDriver);
+} else {
+  // Inject MySQL PrismaClient into core modules
+  setDBProvider(getDB as any, "mysql");
+}
 const PORT = Number(process.env.KONOMI_PORT) || 3000;
 const HOST = process.env.KONOMI_HOST || "0.0.0.0";
 
@@ -105,10 +133,14 @@ async function main() {
   await registerSpa(app, path.join(repoRoot, "out", "web"));
 
   // ── Bootstrap ────────────────────────────
-  await ensureDatabase();
+  log.info(`Database: ${dbMode} (${describeDatabase(dbMode)})`);
+  if (dbMode === "mariadb") await ensureDatabase();
   await runMigrations((progress) => {
     log.info("Migration progress", progress);
   });
+  // SQLite: opens the writer/reader clients and applies their PRAGMAs
+  // (reader `query_only`) before the first query. No-op for MariaDB.
+  await dbReady();
   await bootstrap(services);
 
   // Watch DATA_ROOT for new docker volume mounts after the initial bootstrap
