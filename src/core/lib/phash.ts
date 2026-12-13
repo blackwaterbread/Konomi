@@ -701,10 +701,9 @@ const similarityServiceDeps: SimilarityServiceDeps = {
         .then((rows) => rows.map((r) => r.id));
     }
     const rawDb = getRawDB();
-    return rawDb
-      .prepare('SELECT id FROM "Image"')
-      .pluck()
-      .all() as number[];
+    return (
+      rawDb.prepare('SELECT id FROM "Image"').all() as Array<{ id: number }>
+    ).map((r) => r.id);
   },
 
   iterateFilteredCachePairs(

@@ -3,14 +3,52 @@ import fs from "fs";
 import crypto from "crypto";
 import Database from "better-sqlite3";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
+import type { SqlDriverAdapterFactory } from "@prisma/client/runtime/client";
 import { PrismaClient } from "../../../generated/prisma/client";
 import { createLogger } from "@core/lib/logger";
 
 const log = createLogger("main/db");
 
+/**
+ * The synchronous SQLite surface the raw path uses: the migration runner,
+ * the WAL switch and `getRawDB()` callers. Both better-sqlite3 and the
+ * server's `bun:sqlite` wrapper satisfy it.
+ */
+export interface RawSqliteStatement {
+  all(...params: unknown[]): unknown[];
+  get(...params: unknown[]): unknown;
+  run(...params: unknown[]): unknown;
+  iterate(...params: unknown[]): IterableIterator<unknown>;
+}
+
+export interface RawSqliteDb {
+  prepare(sql: string): RawSqliteStatement;
+  exec(sql: string): void;
+  /** Runs `PRAGMA <statement>`; no caller needs the result. */
+  pragma(statement: string): void;
+  transaction<A extends unknown[]>(
+    fn: (...args: A) => void,
+  ): (...args: A) => void;
+  close(): void;
+}
+
+export interface SqliteDriver {
+  /** Opens a read-write connection, creating the file if it does not exist. */
+  open(dbPath: string): RawSqliteDb;
+  /** Prisma driver adapter for a client on the same file. */
+  createPrismaAdapter(dbPath: string): SqlDriverAdapterFactory;
+}
+
+const betterSqlite3Driver: SqliteDriver = {
+  open: (dbPath) => new Database(dbPath),
+  createPrismaAdapter: (dbPath) => new PrismaBetterSqlite3({ url: dbPath }),
+};
+
+let sqliteDriver: SqliteDriver = betterSqlite3Driver;
+
 let client: PrismaClient | null = null;
 let readClient: PrismaClient | null = null;
-let rawDb: Database.Database | null = null;
+let rawDb: RawSqliteDb | null = null;
 let migrationsDone = false;
 let walModeEnsured = false;
 /**
@@ -34,6 +72,20 @@ export function setDBProvider(
 ): void {
   externalGetDB = provider;
   dialect = dbDialect;
+}
+
+/**
+ * Replaces the SQLite driver (default: better-sqlite3). konomi-server calls
+ * this with its `bun:sqlite` driver, since better-sqlite3 does not load in
+ * Bun. Must run before the first SQLite connection is opened.
+ */
+export function setSqliteDriver(driver: SqliteDriver): void {
+  if (walModeEnsured || migrationsDone || client || readClient || rawDb) {
+    throw new Error(
+      "setSqliteDriver must be called before the first SQLite connection",
+    );
+  }
+  sqliteDriver = driver;
 }
 
 export function getDialect(): "sqlite" | "mysql" {
@@ -78,7 +130,7 @@ function ensureWalMode(): void {
   walModeEnsured = true;
   const dbPath = path.join(process.env.KONOMI_USER_DATA, "konomi.db");
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  const tmp = new Database(dbPath);
+  const tmp = sqliteDriver.open(dbPath);
   try {
     tmp.pragma("journal_mode = WAL");
   } catch (err) {
@@ -142,7 +194,7 @@ function runSqliteMigrations(onProgress?: ProgressCallback): void {
 
   const dbPath = path.join(process.env.KONOMI_USER_DATA!, "konomi.db");
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  const db = new Database(dbPath);
+  const db = sqliteDriver.open(dbPath);
   try {
     db.exec(`CREATE TABLE IF NOT EXISTS "_prisma_migrations" (
             id TEXT PRIMARY KEY,
@@ -375,10 +427,10 @@ function initSqliteClients(): Promise<void> {
   runSqliteMigrations();
   const dbPath = path.join(process.env.KONOMI_USER_DATA!, "konomi.db");
 
-  const writerAdapter = new PrismaBetterSqlite3({ url: dbPath });
+  const writerAdapter = sqliteDriver.createPrismaAdapter(dbPath);
   client = new PrismaClient({ adapter: writerAdapter });
 
-  const readerAdapter = new PrismaBetterSqlite3({ url: dbPath });
+  const readerAdapter = sqliteDriver.createPrismaAdapter(dbPath);
   readClient = new PrismaClient({ adapter: readerAdapter });
 
   const writer = client;
@@ -448,19 +500,19 @@ export function getReadDB(): PrismaClient {
 }
 
 /**
- * Separate better-sqlite3 instance for cursor-based iteration (.iterate()).
+ * Separate raw SQLite connection for cursor-based iteration (.iterate()).
  * Shares the same SQLite file as Prisma; busy_timeout ensures reads don't
  * fail while Prisma holds a write lock.
  *
  * NOT opened as readonly — on Windows, a readonly connection cannot recover
  * a hot journal left by a crash, causing SQLITE_CANTOPEN / deadlocks.
  */
-export function getRawDB(): Database.Database {
+export function getRawDB(): RawSqliteDb {
   if (!rawDb) {
     ensureWalMode();
     runSqliteMigrations();
     const dbPath = path.join(process.env.KONOMI_USER_DATA!, "konomi.db");
-    rawDb = new Database(dbPath);
+    rawDb = sqliteDriver.open(dbPath);
     rawDb.pragma("synchronous = NORMAL");
     rawDb.pragma("busy_timeout = 5000");
     // wal_autocheckpoint is per-connection; rawDb is the only connection
