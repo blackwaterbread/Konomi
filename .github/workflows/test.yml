@@ -39,10 +39,16 @@ jobs:
       - name: Run server tests
         run: bun run test:server
 
+      # The server's SQLite mode runs on bun:sqlite, which the Node-based
+      # vitest suites cannot load.
+      - name: Run server tests under Bun
+        run: bun run test:server-bun
+
   # The image is otherwise only built when a release tag publishes it
   # (docker-publish.yml). Build it here and check what a broken image used to
   # get wrong quietly: native addons that do not load, runtime packages missing
-  # from the production install, the tag DB, and MariaDB's shutdown.
+  # from the production install, the tag DB, the SQLite runtime the pruning
+  # must keep, and both databases' shutdown.
   docker:
     runs-on: ubuntu-latest
 
@@ -66,26 +72,61 @@ jobs:
             cd /app &&
             bun -e "require(\"/app/prebuilds/linux-x64/konomi-image.node\"); require(\"/app/prebuilds/linux-x64/webp-alpha.node\")" &&
             bun -e "import(\"novelai-sdk-unofficial\").catch(() => process.exit(1))" &&
+            bun -e "import(\"prisma-adapter-bun-sqlite\").catch(() => process.exit(1))" &&
+            test -f node_modules/@prisma/client/runtime/query_compiler_fast_bg.sqlite.mjs &&
             test -f /app/resources/prompts.db
           '
 
-      - name: Start, wait for healthy, stop
+      - name: Start each database, wait for healthy, stop
         run: |
           mkdir -p ci-images/sample
-          docker run -d --name konomi-ci \
-            -e PUID="$(id -u)" -e PGID="$(id -g)" \
-            -v "$PWD/ci-images:/images" konomi:ci
-          for i in $(seq 1 60); do
-            [ "$(docker inspect -f '{{.State.Health.Status}}' konomi-ci)" = healthy ] && break
-            sleep 2
-          done
-          docker logs konomi-ci > konomi-ci.log 2>&1
-          cat konomi-ci.log
-          [ "$(docker inspect -f '{{.State.Health.Status}}' konomi-ci)" = healthy ]
-          if grep -q "Native addon unavailable" konomi-ci.log; then
-            echo "::error::a native addon did not load"
+          # Starts the image with a fresh /config, waits for healthy, stops it
+          # and leaves the full log in <name>.log.
+          run_and_stop() {
+            name=$1; shift
+            docker run -d --name "$name" \
+              -e PUID="$(id -u)" -e PGID="$(id -g)" "$@" \
+              -v "$PWD/ci-images:/images" -v "$name-config:/config" konomi:ci
+            for i in $(seq 1 60); do
+              [ "$(docker inspect -f '{{.State.Health.Status}}' "$name")" = healthy ] && break
+              sleep 2
+            done
+            docker logs "$name" > "$name.log" 2>&1
+            cat "$name.log"
+            if [ "$(docker inspect -f '{{.State.Health.Status}}' "$name")" != healthy ]; then
+              echo "::error::$name did not become healthy"
+              exit 1
+            fi
+            if grep -q "Native addon unavailable" "$name.log"; then
+              echo "::error::$name: a native addon did not load"
+              exit 1
+            fi
+            docker stop "$name"
+            docker logs "$name" > "$name.log" 2>&1
+            if [ "$(docker inspect -f '{{.State.ExitCode}}' "$name")" != 0 ]; then
+              echo "::error::$name did not shut down cleanly"
+              exit 1
+            fi
+          }
+
+          # Default (KONOMI_DB=auto) on a new /config: SQLite, no MariaDB.
+          run_and_stop konomi-ci-sqlite
+          if ! grep -q "Database: SQLite (KONOMI_DB=auto" konomi-ci-sqlite.log \
+            || grep -q "Starting MariaDB" konomi-ci-sqlite.log; then
+            echo "::error::a new /config did not start on SQLite alone"
             exit 1
           fi
-          docker stop konomi-ci
-          docker logs konomi-ci > konomi-ci.log 2>&1
-          grep -q "MariaDB stopped." konomi-ci.log
+          # A clean shutdown checkpoints the WAL and removes it.
+          files=$(docker run --rm -v konomi-ci-sqlite-config:/config --entrypoint ls konomi:ci /config)
+          echo "$files"
+          if ! echo "$files" | grep -qx "konomi.db" || echo "$files" | grep -q "konomi.db-wal"; then
+            echo "::error::the SQLite library was not closed cleanly"
+            exit 1
+          fi
+
+          # The built-in MariaDB, shut down after the app.
+          run_and_stop konomi-ci-mariadb -e KONOMI_DB=mariadb
+          if ! grep -q "MariaDB stopped." konomi-ci-mariadb.log; then
+            echo "::error::MariaDB did not shut down cleanly"
+            exit 1
+          fi
