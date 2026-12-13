@@ -43,3 +43,16 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Docker Hub's Overview page is docker/README.md, published with each
+      # image so it describes the release it ships with. Editing the
+      # description needs a token with the "Read, Write, Delete" scope; pushing
+      # alone needs only "Read & Write".
+      - name: Update Docker Hub description
+        uses: peter-evans/dockerhub-description@v5
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ secrets.DOCKERHUB_USERNAME }}/konomi
+          readme-filepath: ./docker/README.md
+          short-description: "AI image gallery for NovelAI, SD WebUI, ComfyUI and Midjourney images - self-hosted web (beta)"
